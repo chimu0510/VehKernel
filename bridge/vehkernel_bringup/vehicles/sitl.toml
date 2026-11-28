@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Zero-sensor SITL vehicle profile (ADR-0029, spec 0018).
+# Dimensions match modules/vehicle_model/wheeled/params.toml defaults (WHL_RADIUS = 0.05 m, WHL_TRACK = 0.20 m).
+
+name = "sitl"
+
+[footprint]
+radius = 0.18
+base_height = 0.05
+
+[limits]
+max_vel_x = 0.5
+min_vel_x = -0.3
+max_vel_theta = 1.5
+acc_lim_x = 1.0
+decel_lim_x = -1.0
+acc_lim_theta = 2.0
+decel_lim_theta = -2.0
+
+[localization]
+backend = "none"
+mode = "default"
+map = ""

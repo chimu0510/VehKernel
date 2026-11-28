@@ -312,6 +312,10 @@ set_tests_properties(check_examples_c50c PROPERTIES ENVIRONMENT
   "PYTHONPATH=${CMAKE_SOURCE_DIR}/tools/generators;PYTHONDONTWRITEBYTECODE=1")
 add_test(NAME bringup_runner
   COMMAND ${Python3_EXECUTABLE} -m pytest -q -p no:cacheprovider ${CMAKE_SOURCE_DIR}/tools/bringup/tests)
+add_test(NAME bringup_profile
+  COMMAND ${Python3_EXECUTABLE} -m pytest -q -p no:cacheprovider ${CMAKE_SOURCE_DIR}/bridge/vehkernel_bringup/test/test_profile.py)
+set_tests_properties(bringup_profile PROPERTIES ENVIRONMENT
+  "PYTHONPATH=${CMAKE_SOURCE_DIR}/bridge/vehkernel_bringup;PYTHONDONTWRITEBYTECODE=1")
 add_test(NAME serial_flasher
   COMMAND ${Python3_EXECUTABLE} -m pytest -q -p no:cacheprovider ${CMAKE_SOURCE_DIR}/tools/flash/tests)
 add_test(NAME setup_tools

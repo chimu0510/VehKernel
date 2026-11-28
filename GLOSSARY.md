@@ -360,6 +360,22 @@ _Avoid_: parameter server
 The protocol-independent service that reboots a disarmed board, or reboots it into its bootloader.
 _Avoid_: reset command
 
+### Navigation
+
+**Vehicle Profile**:
+The TOML file holding a vehicle's navigation configuration on the companion computer: footprint, velocity and acceleration limits, mounted sensors, and localization backend (ADR-0029). Unlike a *Board Definition* (MCU pins and hardware) or a *Frame Preset* (firmware kinematic parameters), it describes what sits above the Bridge.
+_Avoid_: robot config, nav config
+
+**Sensor Class**:
+A category of navigation sensors that fixes the ROS2 topic contract and message type for every model in it, such as `lidar_2d` or `depth_camera` (ADR-0029).
+
+**Sensor Model**:
+A TOML descriptor in `vehkernel_bringup` that maps one physical sensor model to its sensor class, accepted interfaces, ROS2 driver package and launch parameters, and topic remappings (ADR-0029).
+_Avoid_: sensor driver config
+
+**Localization Backend**:
+A TOML descriptor in `vehkernel_bringup` defining a global localization or SLAM algorithm (`slam_toolbox`, `amcl`, or `none`), the sensor classes and roles it consumes, its modes, and its launch parameters (ADR-0029). Every backend publishes `map` → `odom` and `/map`, never `odom` → `base_link`.
+
 ### Testing
 
 **Test Layer**:

@@ -1,0 +1,401 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Seam A unit tests for vehkernel_bringup.profile (zero ROS2 imports)."""
+
+from __future__ import annotations
+
+import math
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+_PKG_ROOT = Path(__file__).resolve().parent.parent
+if str(_PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PKG_ROOT))
+
+from vehkernel_bringup.profile import (  # noqa: E402
+    ProfileError,
+    generate_nav2_overlay,
+    generate_urdf,
+    load_profile,
+)
+
+_SITL_PROFILE = _PKG_ROOT / "vehicles" / "sitl.toml"
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _seed_descriptors(root: Path) -> tuple[Path, Path]:
+    sensors = root / "sensors"
+    localization = root / "localization"
+
+    _write(
+        sensors / "lslidar-n10p.toml",
+        """
+[sensor]
+model = "lslidar-n10p"
+class = "lidar_2d"
+interfaces = ["serial"]
+package = "lslidar_driver"
+launch = "lslidar_n10p_launch.py"
+
+[params]
+serial_port = "{device}"
+baud_rate = "{baud}"
+frame_id = "{frame_id}"
+
+[remappings]
+scan = "/{name}/scan"
+""",
+    )
+    _write(
+        sensors / "orbbec-astra-s.toml",
+        """
+[sensor]
+model = "orbbec-astra-s"
+class = "depth_camera"
+interfaces = ["usb"]
+package = "orbbec_camera"
+launch = "astra.launch.py"
+
+[params]
+camera_name = "{name}"
+frame_id = "{frame_id}"
+
+[remappings]
+depth_points = "/{name}/points"
+""",
+    )
+    _write(
+        sensors / "reserved-lidar3d.toml",
+        """
+[sensor]
+model = "reserved-lidar3d"
+class = "lidar_3d"
+interfaces = ["network"]
+package = "velodyne_driver"
+executable = "velodyne_node"
+""",
+    )
+    _write(
+        localization / "slam_toolbox.toml",
+        """
+[localization]
+backend = "slam_toolbox"
+modes = ["mapping", "localization"]
+default_mode = "mapping"
+requires_map = ["localization"]
+required_sensors = [{ class = "lidar_2d", role = "slam", min = 1, max = 1 }]
+package = "slam_toolbox"
+launch = "online_async_launch.py"
+""",
+    )
+    _write(
+        localization / "amcl.toml",
+        """
+[localization]
+backend = "amcl"
+modes = ["localization"]
+default_mode = "localization"
+requires_map = true
+required_sensors = [{ class = "lidar_2d", role = "localization", min = 1, max = 1 }]
+package = "nav2_amcl"
+launch = "amcl_launch.py"
+""",
+    )
+    _write(
+        localization / "none.toml",
+        """
+[localization]
+backend = "none"
+modes = ["default"]
+default_mode = "default"
+requires_map = false
+required_sensors = []
+""",
+    )
+    return sensors, localization
+
+
+def _base_profile_text(extra: str = "", loc: str = 'backend = "none"\nmode = "default"\nmap = ""') -> str:
+    return f"""
+name = "test-bot"
+
+[footprint]
+polygon = [[0.2, 0.15], [0.2, -0.15], [-0.2, -0.15], [-0.2, 0.15]]
+base_height = 0.06
+
+[limits]
+max_vel_x = 0.6
+min_vel_x = -0.3
+max_vel_theta = 1.8
+acc_lim_x = 1.2
+decel_lim_x = -1.2
+acc_lim_theta = 2.5
+decel_lim_theta = -2.5
+
+[localization]
+{loc}
+
+{extra}
+"""
+
+
+def test_sitl_profile_loads_and_generates_cleanly() -> None:
+    profile = load_profile(_SITL_PROFILE)
+    assert profile.name == "sitl"
+    assert profile.footprint.radius == pytest.approx(0.18)
+    assert profile.footprint.base_height == pytest.approx(0.05)
+    assert profile.sensors == ()
+    assert profile.localization.backend == "none"
+
+    urdf = generate_urdf(profile)
+    root = ET.fromstring(urdf)
+    assert root.tag == "robot"
+    joints = {j.attrib["name"]: j for j in root.findall("joint")}
+    assert "base_footprint_joint" in joints
+    assert joints["base_footprint_joint"].find("parent").attrib["link"] == "base_link"
+    assert joints["base_footprint_joint"].find("child").attrib["link"] == "base_footprint"
+    assert joints["base_footprint_joint"].find("origin").attrib["xyz"] == "0 0 -0.05"
+    # base_link is root: never a child of any joint
+    assert all(j.find("child").attrib["link"] != "base_link" for j in joints.values())
+
+    overlay = generate_nav2_overlay(profile)
+    assert overlay["controller_server"]["ros__parameters"]["controller_frequency"] == 20.0
+    assert overlay["controller_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is True
+    assert overlay["behavior_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is True
+    assert overlay["velocity_smoother"]["ros__parameters"]["enable_stamped_cmd_vel"] is True
+    local_cm = overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    assert local_cm["robot_radius"] == pytest.approx(0.18)
+    assert local_cm["obstacle_layer"]["enabled"] is False
+    assert local_cm["obstacle_layer"]["observation_sources"] == ""
+    assert local_cm["voxel_layer"]["enabled"] is False
+    assert local_cm["voxel_layer"]["observation_sources"] == ""
+
+
+def test_valid_multi_sensor_profile_urdf_and_overlay(tmp_path: Path) -> None:
+    s_dir, l_dir = _seed_descriptors(tmp_path)
+    p_file = _write(
+        tmp_path / "bot.toml",
+        _base_profile_text(
+            loc='backend = "slam_toolbox"\nmode = "mapping"\nmap = ""',
+            extra="""
+[[sensor]]
+name = "front_lidar"
+model = "lslidar-n10p"
+roles = ["slam", "obstacle"]
+pose = { xyz = [0.15, 0.0, 0.12], rpy_deg = [0.0, 0.0, 90.0] }
+interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 230400 }
+
+[[sensor]]
+name = "front_cam"
+model = "orbbec-astra-s"
+roles = ["obstacle"]
+pose = { xyz = [0.18, 0.0, 0.2], rpy_deg = [0.0, 15.0, 0.0] }
+interface = { kind = "usb", serial = "ABC123" }
+""",
+        ),
+    )
+
+    profile = load_profile(p_file, sensors_dir=s_dir, localization_dir=l_dir)
+    assert len(profile.sensors) == 2
+    lidar = profile.sensors[0]
+    assert lidar.resolved_params["serial_port"] == "/dev/vk-front_lidar"
+    assert lidar.resolved_params["frame_id"] == "front_lidar_link"
+    assert lidar.resolved_remappings["scan"] == "/front_lidar/scan"
+
+    urdf = generate_urdf(profile)
+    root = ET.fromstring(urdf)
+    joints = {j.attrib["name"]: j for j in root.findall("joint")}
+    assert joints["front_lidar_joint"].find("parent").attrib["link"] == "base_link"
+    assert joints["front_lidar_joint"].find("child").attrib["link"] == "front_lidar_link"
+    assert joints["front_lidar_joint"].find("origin").attrib["xyz"] == "0.15 0 0.12"
+    rpy = [float(x) for x in joints["front_lidar_joint"].find("origin").attrib["rpy"].split()]
+    assert rpy == pytest.approx([0.0, 0.0, math.radians(90.0)])
+
+    cam_rpy = [float(x) for x in joints["front_cam_joint"].find("origin").attrib["rpy"].split()]
+    assert cam_rpy == pytest.approx([0.0, math.radians(15.0), 0.0])
+
+    overlay = generate_nav2_overlay(
+        profile,
+        user_overrides={"controller_server": {"ros__parameters": {"controller_frequency": 30.0}}},
+    )
+    assert overlay["controller_server"]["ros__parameters"]["controller_frequency"] == 30.0
+    local_cm = overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    assert local_cm["footprint"] == "[[0.2, 0.15], [0.2, -0.15], [-0.2, -0.15], [-0.2, 0.15]]"
+    obs = local_cm["obstacle_layer"]
+    assert obs["enabled"] is True
+    assert obs["observation_sources"] == "front_lidar"
+    assert obs["front_lidar"]["topic"] == "/front_lidar/scan"
+    assert obs["front_lidar"]["data_type"] == "LaserScan"
+    assert obs["front_lidar"]["qos_profile"] == "sensor_data"
+    assert obs["front_lidar"]["reliability"] == "best_effort"
+
+    vox = local_cm["voxel_layer"]
+    assert vox["enabled"] is True
+    assert vox["observation_sources"] == "front_cam"
+    assert vox["front_cam"]["topic"] == "/front_cam/points"
+    assert vox["front_cam"]["data_type"] == "PointCloud2"
+    assert vox["front_cam"]["qos_profile"] == "sensor_data"
+    assert vox["front_cam"]["reliability"] == "best_effort"
+
+
+@pytest.mark.parametrize(
+    ("name", "toml_text", "expected_substr"),
+    [
+        ("invalid_toml", "name = [", "invalid TOML"),
+        ("missing_sections", 'name = "bad"', "footprint"),
+        ("unknown_top_key", _base_profile_text() + '\nextra_key = "nope"\n', "extra_key"),
+        (
+            "negative_radius",
+            _base_profile_text().replace(
+                "polygon = [[0.2, 0.15], [0.2, -0.15], [-0.2, -0.15], [-0.2, 0.15]]",
+                "radius = -0.1",
+            ),
+            "footprint.radius",
+        ),
+        (
+            "negative_max_vel",
+            _base_profile_text().replace("max_vel_x = 0.6", "max_vel_x = -0.5"),
+            "limits.max_vel_x",
+        ),
+        (
+            "positive_min_vel",
+            _base_profile_text().replace("min_vel_x = -0.3", "min_vel_x = 0.1"),
+            "limits.min_vel_x",
+        ),
+        (
+            "unknown_model",
+            _base_profile_text(
+                extra="""
+[[sensor]]
+name = "s1"
+model = "no-such-model"
+roles = ["obstacle"]
+pose = { xyz = [0, 0, 0], rpy_deg = [0, 0, 0] }
+interface = { kind = "serial", device = "/dev/ttyUSB0" }
+"""
+            ),
+            "sensor[0].model",
+        ),
+        (
+            "reserved_class",
+            _base_profile_text(
+                extra="""
+[[sensor]]
+name = "s1"
+model = "reserved-lidar3d"
+roles = ["obstacle"]
+pose = { xyz = [0, 0, 0], rpy_deg = [0, 0, 0] }
+interface = { kind = "network", host = "192.168.1.201", port = 2368 }
+"""
+            ),
+            "reserved",
+        ),
+        (
+            "mismatched_interface",
+            _base_profile_text(
+                extra="""
+[[sensor]]
+name = "s1"
+model = "lslidar-n10p"
+roles = ["obstacle"]
+pose = { xyz = [0, 0, 0], rpy_deg = [0, 0, 0] }
+interface = { kind = "usb" }
+"""
+            ),
+            "sensor[0].interface.kind",
+        ),
+        (
+            "missing_serial_device",
+            _base_profile_text(
+                extra="""
+[[sensor]]
+name = "s1"
+model = "lslidar-n10p"
+roles = ["obstacle"]
+pose = { xyz = [0, 0, 0], rpy_deg = [0, 0, 0] }
+interface = { kind = "serial" }
+"""
+            ),
+            "sensor[0].interface.device",
+        ),
+        (
+            "duplicate_sensor_name",
+            _base_profile_text(
+                extra="""
+[[sensor]]
+name = "dup"
+model = "lslidar-n10p"
+roles = ["obstacle"]
+pose = { xyz = [0, 0, 0], rpy_deg = [0, 0, 0] }
+interface = { kind = "serial", device = "/dev/vk-a" }
+
+[[sensor]]
+name = "dup"
+model = "orbbec-astra-s"
+roles = ["obstacle"]
+pose = { xyz = [0, 0, 0], rpy_deg = [0, 0, 0] }
+interface = { kind = "usb" }
+"""
+            ),
+            "duplicate sensor name",
+        ),
+        (
+            "invalid_role",
+            _base_profile_text(
+                extra="""
+[[sensor]]
+name = "s1"
+model = "lslidar-n10p"
+roles = ["magic"]
+pose = { xyz = [0, 0, 0], rpy_deg = [0, 0, 0] }
+interface = { kind = "serial", device = "/dev/vk-a" }
+"""
+            ),
+            "sensor[0].roles",
+        ),
+        (
+            "bad_pose_length",
+            _base_profile_text(
+                extra="""
+[[sensor]]
+name = "s1"
+model = "lslidar-n10p"
+roles = ["obstacle"]
+pose = { xyz = [0, 0], rpy_deg = [0, 0, 0] }
+interface = { kind = "serial", device = "/dev/vk-a" }
+"""
+            ),
+            "sensor[0].pose.xyz",
+        ),
+        (
+            "slam_toolbox_missing_sensor",
+            _base_profile_text(loc='backend = "slam_toolbox"\nmode = "mapping"\nmap = ""'),
+            "localization.backend",
+        ),
+        (
+            "amcl_missing_map_and_sensor",
+            _base_profile_text(loc='backend = "amcl"\nmode = "localization"\nmap = ""'),
+            "localization.map",
+        ),
+    ],
+)
+def test_validation_errors_report_file_and_key(
+    tmp_path: Path,
+    name: str,
+    toml_text: str,
+    expected_substr: str,
+) -> None:
+    s_dir, l_dir = _seed_descriptors(tmp_path)
+    p_file = _write(tmp_path / f"{name}.toml", toml_text)
+    with pytest.raises(ProfileError) as exc_info:
+        load_profile(p_file, sensors_dir=s_dir, localization_dir=l_dir)
+    msg = str(exc_info.value)
+    assert str(p_file) in msg
+    assert expected_substr in msg

@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Vehicle profile loader, descriptors, and bringup launches (ADR-0029, spec 0018). -->
+<package format="3">
+  <name>vehkernel_bringup</name>
+  <version>0.1.0</version>
+  <description>ROS2 navigation bringup and vehicle profile configuration for Vehkernel</description>
+  <maintainer email="vehkernel@users.noreply.github.com">Vehkernel contributors</maintainer>
+  <license>GPL-3.0-or-later</license>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>vehkernel_bridge</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

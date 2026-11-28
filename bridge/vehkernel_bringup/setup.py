@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Package setup for vehkernel_bringup."""
+
+from glob import glob
+from setuptools import find_packages, setup
+
+package_name = "vehkernel_bringup"
+
+setup(
+    name=package_name,
+    version="0.1.0",
+    packages=find_packages(exclude=["test"]),
+    data_files=[
+        ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
+        ("share/" + package_name, ["package.xml"]),
+        ("share/" + package_name + "/vehicles", glob("vehicles/*.toml")),
+    ],
+    install_requires=["setuptools"],
+    zip_safe=True,
+    maintainer="Vehkernel contributors",
+    maintainer_email="vehkernel@users.noreply.github.com",
+    description="ROS2 navigation bringup and vehicle profile configuration for Vehkernel",
+    license="GPL-3.0-or-later",
+    tests_require=["pytest"],
+    entry_points={
+        "console_scripts": [],
+    },
+)

@@ -28,6 +28,7 @@ path = [
     ".python-version",
     "uv.lock",
     "bootloader/UPSTREAM",
+    "bridge/vehkernel_bringup/resource/vehkernel_bringup",
 ]
 SPDX-FileCopyrightText = "Vehkernel contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
