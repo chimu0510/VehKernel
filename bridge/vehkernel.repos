@@ -4,8 +4,8 @@
 repositories:
   lslidar_ros2_driver:
     type: git
-    url: https://github.com/Lslidar/Lslidar_ROS2_driver.git
-    version: 8bb760c8f66c1b6964caaf3cf6f7a2a0ea24cefa
+    url: https://github.com/chimu0510/Lslidar_ROS2_driver.git
+    version: 6b26cae4ab5ab583e97d075d675db907909dbc03
   ros2_astra_camera:
     type: git
     url: https://github.com/chimu0510/ros2_astra_camera.git

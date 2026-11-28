@@ -107,15 +107,15 @@ Visualization Manager:
         Depth: 5
       Style: Points
       Size (Pixels): 2
-      Color Transformer: AxisColor
-      Axis: Z
-      Autocompute Value Bounds:
-        Max Value: 1.5
-        Min Value: -0.15
-        Value: false
-      Use Rainbow: false
-      Min Color: 20; 95; 145
-      Max Color: 125; 235; 255
+      Color Transformer: Intensity
+      Channel Name: z
+      Autocompute Intensity Bounds: false
+      Min Intensity: 0.4
+      Max Intensity: 4.0
+      Use rainbow: false
+      Invert Rainbow: false
+      Min Color: 125; 235; 255
+      Max Color: 28; 88; 148
       Decay Time: 0
     - Class: rviz_default_plugins/Polygon
       Name: Footprint
