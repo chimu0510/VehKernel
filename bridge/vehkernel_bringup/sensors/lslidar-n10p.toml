@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# LSLiDAR N10P 2D LiDAR sensor model descriptor (ADR-0029, spec 0018, #225).
+
+[sensor]
+model = "lslidar-n10p"
+class = "lidar_2d"
+interfaces = ["serial"]
+package = "lslidar_driver"
+executable = "lslidar_driver_node"
+source_repo = "lslidar_ros2_driver"
+apt_deps = ["libpcap-dev"]
+
+[params]
+lidar_name = "N10_P"
+interface_selection = "serial"
+serial_port_ = "{device}"
+frame_id = "{frame_id}"
+scan_topic = "/{name}/scan"
+pubScan = true
+pubPointCloud2 = false

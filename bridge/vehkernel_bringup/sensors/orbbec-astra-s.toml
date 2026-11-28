@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Orbbec Astra S depth camera sensor model descriptor (ADR-0029, spec 0018, #225).
+
+[sensor]
+model = "orbbec-astra-s"
+class = "depth_camera"
+interfaces = ["usb"]
+package = "astra_camera"
+executable = "astra_camera_node"
+namespace = "/{name}"
+source_repo = "ros2_astra_camera"
+udev_group = "plugdev"
+apt_deps = [
+    "libopenni2-dev",
+    "ros-jazzy-magic-enum",
+    "libuvc-dev",
+    "libgoogle-glog-dev",
+    "nlohmann-json3-dev",
+]
+
+[params]
+camera_name = "{name}"
+camera_link_frame_id = "{frame_id}"
+enable_point_cloud = true
+enable_color = false
+enable_depth = true
+enable_ir = false
+publish_tf = true
+
+[remappings]
+"/{name}/depth/points" = "/{name}/points"

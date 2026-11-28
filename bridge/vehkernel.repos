@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Pinned non-apt ROS2 sensor driver repositories for companion setup (ADR-0029, spec 0018, #225).
+
+repositories:
+  lslidar_ros2_driver:
+    type: git
+    url: https://github.com/Lslidar/Lslidar_ROS2_driver.git
+    version: 8bb760c8f66c1b6964caaf3cf6f7a2a0ea24cefa
+  ros2_astra_camera:
+    type: git
+    url: https://github.com/chimu0510/ros2_astra_camera.git
+    version: 2647848b3c19caf18b50a3f1ed6c6bf2fbea59f8

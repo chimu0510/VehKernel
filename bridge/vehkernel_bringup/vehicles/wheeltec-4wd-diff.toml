@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# WHEELTEC 4WD differential-drive vehicle profile with C50C V1.1, LSLiDAR N10P, and Orbbec Astra S (ADR-0029, spec 0018).
+# Chassis wheel_radius = 0.106 m; limits stay below MOT_OUT_MAX = 0.3 so Nav2 does not plan past the MCU output cap.
+
+name = "wheeltec-4wd-diff"
+
+[footprint]
+polygon = [[0.23, 0.20], [0.23, -0.20], [-0.23, -0.20], [-0.23, 0.20]]
+base_height = 0.106
+
+[limits]
+max_vel_x = 0.35
+min_vel_x = -0.20
+max_vel_y = 0.0
+max_vel_theta = 1.0
+acc_lim_x = 0.6
+decel_lim_x = -0.6
+acc_lim_y = 0.0
+acc_lim_theta = 1.2
+decel_lim_theta = -1.2
+
+[localization]
+backend = "slam_toolbox"
+mode = "mapping"
+map = ""
+
+[[sensor]]
+name = "front_lidar"
+model = "lslidar-n10p"
+roles = ["slam", "localization", "obstacle"]
+pose = { xyz = [0.15, 0.0, 0.18], rpy_deg = [0.0, 0.0, 0.0] }
+# C50C Link shares USB VID/PID 1a86:55d4; set serial = "..." or port_path = "..." for per-device udev symlinks.
+interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800, vendor = "1a86", product = "55d4" }
+
+[[sensor]]
+name = "front_camera"
+model = "orbbec-astra-s"
+roles = ["obstacle"]
+pose = { xyz = [0.18, 0.0, 0.14], rpy_deg = [0.0, 0.0, 0.0] }
+interface = { kind = "usb", vendor = "2bc5", product = "0402" }

@@ -47,13 +47,24 @@ _INTERFACE_REQUIRED_KEYS: dict[str, frozenset[str]] = {
     "network": frozenset({"kind", "host", "port"}),
 }
 _INTERFACE_ALLOWED_KEYS: dict[str, frozenset[str]] = {
-    "serial": frozenset({"kind", "device", "baud"}),
-    "usb": frozenset({"kind", "serial", "port"}),
+    "serial": frozenset({"kind", "device", "baud", "vendor", "product", "serial", "port_path"}),
+    "usb": frozenset({"kind", "vendor", "product", "serial", "port", "port_path"}),
     "network": frozenset({"kind", "host", "ip", "port"}),
 }
 
 _SENSOR_DESCRIPTOR_TOP_KEYS = frozenset({"sensor", "params", "remappings"})
-_SENSOR_DESCRIPTOR_KEYS = frozenset({"model", "class", "interfaces", "package", "launch", "executable"})
+_SENSOR_DESCRIPTOR_KEYS = frozenset({
+    "model",
+    "class",
+    "interfaces",
+    "package",
+    "launch",
+    "executable",
+    "namespace",
+    "apt_deps",
+    "udev_group",
+    "source_repo",
+})
 
 _LOCALIZATION_DESCRIPTOR_TOP_KEYS = frozenset({"localization"})
 _LOCALIZATION_DESCRIPTOR_KEYS = frozenset({
@@ -136,6 +147,10 @@ class SensorDescriptor:
     package: str
     launch: str | None
     executable: str | None
+    namespace: str | None = None
+    apt_deps: tuple[str, ...] = ()
+    udev_group: str | None = None
+    source_repo: str | None = None
     params: dict[str, Any] = field(default_factory=dict)
     remappings: dict[str, str] = field(default_factory=dict)
     source: str = ""
@@ -151,6 +166,7 @@ class SensorSpec:
     descriptor: SensorDescriptor
     resolved_params: dict[str, Any] = field(default_factory=dict)
     resolved_remappings: dict[str, str] = field(default_factory=dict)
+    resolved_namespace: str | None = None
 
 
 @dataclass(frozen=True)
@@ -271,6 +287,25 @@ def load_sensor_descriptor(path: Path) -> SensorDescriptor:
     if launch is None and executable is None:
         diags.error("sensor", "must specify at least one of 'launch' or 'executable'")
 
+    namespace = sensor_tbl.get("namespace")
+    if namespace is not None and (not isinstance(namespace, str) or not namespace.strip()):
+        diags.error("sensor.namespace", "must be a non-empty string when set")
+
+    apt_deps_raw = sensor_tbl.get("apt_deps", [])
+    if not isinstance(apt_deps_raw, list) or not all(isinstance(d, str) and d.strip() for d in apt_deps_raw):
+        diags.error("sensor.apt_deps", "must be a list of non-empty strings")
+        apt_deps: tuple[str, ...] = ()
+    else:
+        apt_deps = tuple(apt_deps_raw)
+
+    udev_group = sensor_tbl.get("udev_group")
+    if udev_group is not None and (not isinstance(udev_group, str) or not udev_group.strip()):
+        diags.error("sensor.udev_group", "must be a non-empty string when set")
+
+    source_repo = sensor_tbl.get("source_repo")
+    if source_repo is not None and (not isinstance(source_repo, str) or not source_repo.strip()):
+        diags.error("sensor.source_repo", "must be a non-empty string when set")
+
     params = data.get("params", {})
     if not isinstance(params, dict):
         diags.error("params", "must be a table")
@@ -293,6 +328,10 @@ def load_sensor_descriptor(path: Path) -> SensorDescriptor:
         package=package,
         launch=launch,
         executable=executable,
+        namespace=namespace,
+        apt_deps=apt_deps,
+        udev_group=udev_group,
+        source_repo=source_repo,
         params=dict(params),
         remappings=dict(remappings),
         source=str(path),
@@ -606,6 +645,11 @@ def _validate_sensor_entry(
         if port is not None and (not isinstance(port, int) or isinstance(port, bool) or not (1 <= port <= 65535)):
             diags.error(f"{prefix}.interface.port", "must be an integer in 1..65535")
 
+    for opt_str_key in ("vendor", "product", "serial", "port_path"):
+        opt_val = iface_raw.get(opt_str_key)
+        if opt_val is not None and (not isinstance(opt_val, str) or not opt_val.strip()):
+            diags.error(f"{prefix}.interface.{opt_str_key}", "must be a non-empty string")
+
     if pose is None or not name or not roles:
         return None
 
@@ -615,7 +659,15 @@ def _validate_sensor_entry(
         **{k: v for k, v in iface_raw.items() if k != "kind"},
     }
     resolved_params = {k: _format_template(v, subs) for k, v in descriptor.params.items()}
-    resolved_remappings = {k: str(_format_template(v, subs)) for k, v in descriptor.remappings.items()}
+    resolved_remappings = {
+        str(_format_template(k, subs)): str(_format_template(v, subs))
+        for k, v in descriptor.remappings.items()
+    }
+    resolved_namespace = (
+        str(_format_template(descriptor.namespace, subs))
+        if descriptor.namespace is not None
+        else None
+    )
 
     return SensorSpec(
         name=name,
@@ -626,6 +678,7 @@ def _validate_sensor_entry(
         descriptor=descriptor,
         resolved_params=resolved_params,
         resolved_remappings=resolved_remappings,
+        resolved_namespace=resolved_namespace,
     )
 
 
