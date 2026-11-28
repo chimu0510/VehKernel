@@ -1266,20 +1266,151 @@ def test_desktop_check_domain_ufw_and_clock():
 # ---------------------------------------------------------------------------
 
 
+_NAV_BRINGUP_PACKAGE_XML = b"""\
+<?xml version="1.0"?>
+<package format="3">
+  <name>vehkernel_bringup</name>
+  <version>0.1.0</version>
+  <description>ROS2 navigation bringup and vehicle profile configuration</description>
+  <maintainer email="vehkernel@users.noreply.github.com">Vehkernel contributors</maintainer>
+  <license>GPL-3.0-or-later</license>
+</package>
+"""
+
+_NAV_VEHKERNEL_REPOS = b"""\
+repositories:
+  lslidar_ros2_driver:
+    type: git
+    url: https://github.com/Lslidar/Lslidar_ROS2_driver.git
+    version: 8bb760c8f66c1b6964caaf3cf6f7a2a0ea24cefa
+  ros2_astra_camera:
+    type: git
+    url: https://github.com/chimu0510/ros2_astra_camera.git
+    version: 2647848b3c19caf18b50a3f1ed6c6bf2fbea59f8
+"""
+
+_NAV_WHEELTEC_TOML = b"""\
+name = "wheeltec-4wd-diff"
+
+[footprint]
+polygon = [[0.23, 0.20], [0.23, -0.20], [-0.23, -0.20], [-0.23, 0.20]]
+base_height = 0.106
+
+[limits]
+max_vel_x = 0.35
+min_vel_x = -0.20
+max_vel_y = 0.0
+max_vel_theta = 1.0
+acc_lim_x = 0.6
+decel_lim_x = -0.6
+acc_lim_y = 0.0
+acc_lim_theta = 1.2
+decel_lim_theta = -1.2
+
+[localization]
+backend = "slam_toolbox"
+mode = "mapping"
+map = ""
+
+[[sensor]]
+name = "front_lidar"
+model = "lslidar-n10p"
+roles = ["slam", "localization", "obstacle"]
+pose = { xyz = [0.15, 0.0, 0.18], rpy_deg = [0.0, 0.0, 0.0] }
+interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800, vendor = "1a86", product = "55d4" }
+
+[[sensor]]
+name = "front_camera"
+model = "orbbec-astra-s"
+roles = ["obstacle"]
+pose = { xyz = [0.18, 0.0, 0.14], rpy_deg = [0.0, 0.0, 0.0] }
+interface = { kind = "usb", vendor = "2bc5", product = "0402" }
+"""
+
+_NAV_SITL_TOML = b"""\
+name = "sitl"
+
+[footprint]
+radius = 0.18
+base_height = 0.05
+
+[limits]
+max_vel_x = 0.5
+min_vel_x = -0.3
+max_vel_theta = 1.5
+acc_lim_x = 1.0
+decel_lim_x = -1.0
+acc_lim_theta = 2.0
+decel_lim_theta = -2.0
+
+[localization]
+backend = "none"
+mode = "default"
+map = ""
+"""
+
+_NAV_LSLIDAR_TOML = b"""\
+[sensor]
+model = "lslidar-n10p"
+class = "lidar_2d"
+interfaces = ["serial"]
+package = "lslidar_driver"
+executable = "lslidar_driver_node"
+source_repo = "lslidar_ros2_driver"
+apt_deps = ["libpcap-dev"]
+
+[params]
+lidar_name = "N10_P"
+interface_selection = "serial"
+serial_port_ = "{device}"
+frame_id = "{frame_id}"
+scan_topic = "/{name}/scan"
+pubScan = true
+pubPointCloud2 = false
+"""
+
+_NAV_ASTRA_TOML = b"""\
+[sensor]
+model = "orbbec-astra-s"
+class = "depth_camera"
+interfaces = ["usb"]
+package = "astra_camera"
+executable = "astra_camera_node"
+namespace = "/{name}"
+source_repo = "ros2_astra_camera"
+udev_group = "plugdev"
+apt_deps = [
+    "libopenni2-dev",
+    "ros-jazzy-magic-enum",
+    "libuvc-dev",
+    "libgoogle-glog-dev",
+    "nlohmann-json3-dev",
+]
+
+[params]
+camera_name = "{name}"
+camera_link_frame_id = "{frame_id}"
+enable_point_cloud = true
+enable_color = false
+enable_depth = true
+enable_ir = false
+publish_tf = true
+
+[remappings]
+"/{name}/depth/points" = "/{name}/points"
+"""
+
+
 def _repo_nav_files(repo: Path) -> dict[Path, bytes]:
     bringup = repo / "bridge" / "vehkernel_bringup"
-    real_bringup = Path(__file__).resolve().parents[3] / "bridge" / "vehkernel_bringup"
-    real_repos = Path(__file__).resolve().parents[3] / "bridge" / "vehkernel.repos"
     return {
         repo / "bridge" / "vehkernel_bridge" / "package.xml": b"<package/>\n",
-        bringup / "package.xml": (real_bringup / "package.xml").read_bytes(),
-        repo / "bridge" / "vehkernel.repos": real_repos.read_bytes(),
-        bringup / "vehicles" / "wheeltec-4wd-diff.toml": (
-            real_bringup / "vehicles" / "wheeltec-4wd-diff.toml"
-        ).read_bytes(),
-        bringup / "vehicles" / "sitl.toml": (real_bringup / "vehicles" / "sitl.toml").read_bytes(),
-        bringup / "sensors" / "lslidar-n10p.toml": (real_bringup / "sensors" / "lslidar-n10p.toml").read_bytes(),
-        bringup / "sensors" / "orbbec-astra-s.toml": (real_bringup / "sensors" / "orbbec-astra-s.toml").read_bytes(),
+        bringup / "package.xml": _NAV_BRINGUP_PACKAGE_XML,
+        repo / "bridge" / "vehkernel.repos": _NAV_VEHKERNEL_REPOS,
+        bringup / "vehicles" / "wheeltec-4wd-diff.toml": _NAV_WHEELTEC_TOML,
+        bringup / "vehicles" / "sitl.toml": _NAV_SITL_TOML,
+        bringup / "sensors" / "lslidar-n10p.toml": _NAV_LSLIDAR_TOML,
+        bringup / "sensors" / "orbbec-astra-s.toml": _NAV_ASTRA_TOML,
     }
 
 
@@ -1427,6 +1558,7 @@ def test_companion_with_navigation_check_pass_and_fail():
     assert "[FAIL] companion:navigation-build:" in bad_env.output
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="--vehicle requires Python 3.11+ tomllib")
 def test_companion_vehicle_wheeltec_udev_rules_and_apt_deps():
     repo = Path("/work/VehKernel")
     ws = Path("/home/pilot/vk_ws")
@@ -1568,6 +1700,7 @@ def test_companion_vehicle_wheeltec_udev_rules_and_apt_deps():
     assert "[FAIL] udev:99-vehkernel-sensors.rules:" in bad_rules_env.output
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="--vehicle requires Python 3.11+ tomllib")
 def test_companion_vehicle_sitl_skips_sensor_udev_rules():
     repo = Path("/work/VehKernel")
     files = {
