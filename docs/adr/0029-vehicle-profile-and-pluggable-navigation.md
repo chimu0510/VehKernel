@@ -12,15 +12,17 @@ A colcon package, `vehkernel_bringup` in `bridge/`, holds a profile loader, the 
 
 The profiles shipped with the repository live in `bridge/vehkernel_bringup/vehicles/`; a user passes their own with `vehicle:=<path>`.
 
-**Sensor classes** fix what every sensor of a kind publishes (topic, message type, and QoS), so that Nav2 and the localization see the same thing whichever model sits on the vehicle. A sensor named `<name>` publishes in the frame `<name>_link`, or in frames under it that its driver publishes itself, such as a camera's optical frames:
+**Sensor classes** fix what every sensor of a kind publishes (topic and message type), so that Nav2 and the localization see the same thing whichever model sits on the vehicle. A sensor named `<name>` publishes in the frame `<name>_link`, or in frames under it that its driver publishes itself, such as a camera's optical frames:
 
 | Class | Contract | First model |
 |---|---|---|
-| `lidar_2d` | `sensor_msgs/LaserScan` on `/<name>/scan` (`SensorDataQoS` / best-effort; localization and costmap subscribers match) | LSLiDAR N10P |
-| `depth_camera` | `sensor_msgs/PointCloud2` on `/<name>/points` (`SensorDataQoS` / best-effort), colour and depth images under `/<name>/` | Orbbec Astra S |
+| `lidar_2d` | `sensor_msgs/LaserScan` on `/<name>/scan` | LSLiDAR N10P |
+| `depth_camera` | `sensor_msgs/PointCloud2` on `/<name>/points`, colour and depth images under `/<name>/` | Orbbec Astra S |
 | `lidar_3d` | `sensor_msgs/PointCloud2` on `/<name>/points` | reserved |
 | `radar` | `sensor_msgs/PointCloud2` on `/<name>/points`, with per-point velocity fields where the sensor has them | reserved |
 | `dvl` | `geometry_msgs/TwistWithCovarianceStamped` on `/<name>/twist` | reserved |
+
+QoS is fixed on the subscriber side: every consumer of a sensor topic (the localization backends, the costmap layers) subscribes with `SensorDataQoS` (best effort), which matches a driver publishing either best effort or reliable, so a vendor driver whose QoS cannot be changed still fits its class.
 
 A reserved class is named so that profiles and descriptors are written the same way when it arrives; its contract is settled by the spec that adds its first model. A new class is a change to this ADR.
 
