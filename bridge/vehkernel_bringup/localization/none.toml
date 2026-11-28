@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Odometry-only localization backend: static map -> odom identity + map_server (ADR-0029, spec 0018).
+
+[localization]
+backend = "none"
+modes = ["default"]
+default_mode = "default"
+requires_map = false
+required_sensors = []
+python_launch = "none"

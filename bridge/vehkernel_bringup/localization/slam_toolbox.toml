@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# slam_toolbox localization backend (mapping and localization modes) (ADR-0029, spec 0018).
+
+[localization]
+backend = "slam_toolbox"
+modes = ["mapping", "localization"]
+default_mode = "mapping"
+requires_map = ["localization"]
+required_sensors = [{ class = "lidar_2d", role = "slam", min = 1, max = 1 }]
+package = "slam_toolbox"
+launch = "online_async_launch.py"
+params_file = "slam_toolbox.yaml"

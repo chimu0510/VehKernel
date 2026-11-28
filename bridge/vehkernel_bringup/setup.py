@@ -13,9 +13,14 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
+        ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
+        ("share/" + package_name + "/localization", glob("localization/*.toml") + glob("localization/*.yaml")),
+        ("share/" + package_name + "/maps", glob("maps/*.yaml") + glob("maps/*.pgm")),
+        ("share/" + package_name + "/params", glob("params/*.yaml")),
+        ("share/" + package_name + "/sensors", glob("sensors/*.toml")),
         ("share/" + package_name + "/vehicles", glob("vehicles/*.toml")),
     ],
-    install_requires=["setuptools"],
+    install_requires=["setuptools", "pyyaml"],
     zip_safe=True,
     maintainer="Vehkernel contributors",
     maintainer_email="vehkernel@users.noreply.github.com",
@@ -23,6 +28,8 @@ setup(
     license="GPL-3.0-or-later",
     tests_require=["pytest"],
     entry_points={
-        "console_scripts": [],
+        "console_scripts": [
+            "save_map = vehkernel_bringup.save_map:main",
+        ],
     },
 )

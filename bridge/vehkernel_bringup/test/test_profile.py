@@ -18,6 +18,7 @@ from vehkernel_bringup.profile import (  # noqa: E402
     ProfileError,
     generate_nav2_overlay,
     generate_urdf,
+    load_localization_descriptor,
     load_profile,
 )
 
@@ -399,3 +400,14 @@ def test_validation_errors_report_file_and_key(
     msg = str(exc_info.value)
     assert str(p_file) in msg
     assert expected_substr in msg
+
+
+def test_shipped_localization_descriptors_load_cleanly() -> None:
+    loc_dir = _PKG_ROOT / "localization"
+    files = sorted(loc_dir.glob("*.toml"))
+    assert {f.stem for f in files} >= {"amcl", "none", "slam_toolbox"}
+    for path in files:
+        desc = load_localization_descriptor(path)
+        assert desc.backend == path.stem
+        assert desc.default_mode in desc.modes
+
