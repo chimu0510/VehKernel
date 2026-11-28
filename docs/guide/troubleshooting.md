@@ -100,6 +100,17 @@ tools/setup/vk_setup.py --role <dev|flash|companion|desktop> --check
 
 ## Companion computer, `systemd`, and ROS2 Bridge
 
+### `vk_setup.py` or `apt-get update` fails with `NO_PUBKEY` / `repository is not signed`
+
+- **Cause:** An unrelated third-party apt repository in `/etc/apt/sources.list.d/` (for example, an interrupted key download that left a 0-byte `.gpg` file in `/usr/share/keyrings/`, or a rotated vendor signing key) causes `apt-get update` to exit non-zero before Vehkernel's packages can be installed.
+- **Fix:**
+  - Identify the failing source file and check whether its `signed-by` keyring is missing or 0 bytes:
+    ```bash
+    grep -rn "<repo-host>" /etc/apt/sources.list /etc/apt/sources.list.d/
+    ls -la /usr/share/keyrings/
+    ```
+  - Either re-import that vendor's official GPG key (for example, `curl -fsSL <vendor-pubkey-url> | sudo gpg --yes --dearmor --output /usr/share/keyrings/<keyring>.gpg`) or disable the broken `.list`/`.sources` entry, then re-run `sudo apt-get update` and `vk_setup.py`.
+
 ### `colcon build` fails on a fresh Ubuntu 24.04 companion computer (`CMAKE_CXX_COMPILER not set` / missing `g++`)
 
 - **Cause:** Minimal Ubuntu 24.04 Server and Raspberry Pi images do not ship with `build-essential` (`g++`, `make`), which `colcon build` requires for C++ packages (`vehkernel_bridge`).
