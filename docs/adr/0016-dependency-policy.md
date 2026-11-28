@@ -9,7 +9,9 @@ Build and development-host tools may use third-party packages, but versions must
 
 Unmaintained packages such as kconfiglib may be kept as a copy in the repo when necessary.
 
-**Where external code lives**: C and C++ code from elsewhere is pinned as git submodules under `external/`, the name Android's AOSP and many CMake projects use; a tool's own pinned external files sit beside it in an `external/` directory of its own, as `tools/bootloader/external/uploader.py` does. External code is never edited in place: it is updated by moving the pin, and REUSE and GitHub's language statistics treat it as vendored.
+**Where external code lives**: C and C++ code from elsewhere is pinned as git submodules under `external/`, the name Android's AOSP and many CMake projects use; a tool's own pinned external files sit beside it in an `external/` directory of its own, as `tools/bootloader/external/uploader.py` does. External code is never edited in place: it is updated by moving the pin, and REUSE and GitHub's language statistics treat it as vendored. ROS2 sensor drivers built from source on the companion computer are pinned by commit in `bridge/vehkernel.repos` (imported with `vcstool` outside `external/`), rather than as git submodules in the firmware tree (ADR-0029, spec 0018).
+
+**ROS2 and Nav2 CI dependencies**: the `bridge` CI job runs inside the official `ros:jazzy-ros-base` image referenced by multi-arch index digest and installs the required ROS2 Jazzy packages (including Nav2, `slam_toolbox`, `robot_state_publisher`, `tf2_ros`, and `launch_testing`) from the ROS2 apt repository, matching the `ubuntu-24.04` and `ubuntu-24.04-arm` companion environment (ADR-0027, ADR-0028).
 
 ## Considered Options
 

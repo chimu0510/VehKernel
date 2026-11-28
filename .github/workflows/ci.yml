@@ -93,10 +93,10 @@ jobs:
           path: build/fuzz/test/fuzz/artifacts/
           if-no-files-found: ignore
 
-  # Builds the ROS2 Bridge and runs its unit tests in the official ROS2 image, on both
-  # architectures, apart from the development container, which stays free of ROS2
-  # (ADR-0027). The image is referenced by the digest of its multi-arch index (ADR-0016).
-  # It takes SITL from the build job of the same architecture for the L5 test.
+  # Builds the ROS2 Bridge and bringup packages and runs their unit and L5 tests in the
+  # official ROS2 image, on both architectures, apart from the development container, which
+  # stays free of ROS2 (ADR-0027). The image is referenced by the digest of its multi-arch
+  # index (ADR-0016). It takes SITL from the build job of the same architecture for L5.
   bridge:
     needs: build
     strategy:
@@ -114,11 +114,11 @@ jobs:
           path: sitl
 
       # clang-tidy with the repository .clang-tidy, every finding an error (ADR-0018).
-      # The L5 test runs SITL, whose executable VK_SITL_EXECUTABLE names, with the same
+      # The L5 tests run SITL, whose executable VK_SITL_EXECUTABLE names, with the same
       # second attempt as the SITL checks of the build job: it judges timing on a shared
       # runner (docs/guide/testing.md). The artifact does not keep the executable bit.
       # The script below is one single-quoted bash argument: no apostrophes in it.
-      - name: Build and test the Bridge with colcon
+      - name: Build and test Bridge and Bringup with colcon
         timeout-minutes: 30
         run: |
           chmod +x sitl/vehkernel-sitl
@@ -128,9 +128,23 @@ jobs:
             bash -eo pipefail -c '
               source /opt/ros/jazzy/setup.bash
               apt-get update
-              apt-get install -y --no-install-recommends clang-tidy
-              colcon build --cmake-args -DVK_CLANG_TIDY=ON
-              colcon test --ctest-args --repeat until-pass:2
+              apt-get install -y --no-install-recommends \
+                clang-tidy \
+                python3-pytest \
+                python3-yaml \
+                ros-jazzy-launch-testing \
+                ros-jazzy-launch-testing-ament-cmake \
+                ros-jazzy-launch-testing-ros \
+                ros-jazzy-nav2-amcl \
+                ros-jazzy-nav2-bringup \
+                ros-jazzy-nav2-lifecycle-manager \
+                ros-jazzy-nav2-map-server \
+                ros-jazzy-robot-state-publisher \
+                ros-jazzy-slam-toolbox \
+                ros-jazzy-tf2-ros
+              colcon build --packages-up-to vehkernel_bridge vehkernel_bringup --cmake-args -DVK_CLANG_TIDY=ON
+              source install/setup.bash
+              colcon test --packages-select vehkernel_bridge vehkernel_bringup --ctest-args --repeat until-pass:2
               colcon test-result --verbose
             '
 

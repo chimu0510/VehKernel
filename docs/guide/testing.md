@@ -1,6 +1,6 @@
 # Testing
 
-Tests are split into six layers, L0 to L5 (ADR-0018). The directories under `test/` follow them: `unit/` and `fuzz/` (L1), `replay/` (L2), `sitl/` (L3), `hardware/` (L4); L0 static checks run from the root config files and CI. The L5 test lives in the Bridge's colcon package, `bridge/vehkernel_bridge/test/`, since colcon runs it ([ROS2 Bridge (L5)](#ros2-bridge-l5)); `ros2/` is empty until the Nav2 test of a later spec.
+Tests are split into six layers, L0 to L5 (ADR-0018). The directories under `test/` follow them: `unit/` and `fuzz/` (L1), `replay/` (L2), `sitl/` (L3), `hardware/` (L4); L0 static checks run from the root config files and CI. The L5 tests live in the ROS2 colcon packages under `bridge/` (`bridge/vehkernel_bridge/test/` and `bridge/vehkernel_bringup/test/`), since colcon runs them ([ROS2 Bridge and Nav2 (L5)](#ros2-bridge-and-nav2-l5)).
 
 ## Host tests and SITL tests
 
@@ -70,9 +70,9 @@ vk ./vk_fuzz_session -max_total_time=3600 -jobs=4 -max_len=4096 -artifact_prefix
 
 A finding leaves its input in `build/fuzz/test/fuzz/artifacts/`. Run the target on that file alone to reproduce it, fix the bug, and add the case as a unit test in `test/unit/link_test.cpp`, so the `test` preset keeps checking it. A memory safety bug in a Link decoder is a security issue (`SECURITY.md`): report it privately rather than in a public issue.
 
-## ROS2 Bridge (L5)
+## ROS2 Bridge and Nav2 (L5)
 
-`bridge/vehkernel_bridge/test/test_sitl_bridge.py` is a `launch_testing` test that starts SITL and the Bridge on UDP and checks the outputs, arming, `/cmd_vel`, the silence and the disarm on a killed Bridge (spec 0015, [ROS2 Bridge](ros2-bridge.md#testing)). It runs in the ROS2 image, not in the development container, with `colcon test` from the workspace of the guide. The environment variable `VK_SITL_EXECUTABLE` names the SITL executable of a `sitl` build; without it the test is skipped. CI builds SITL in the development container's job and passes it to the Bridge job of the same architecture, which runs the test with `--repeat until-pass:2` as above. The test takes about 25 s, since it waits out `COM_DISARM_IDLE` (10 s).
+`bridge/vehkernel_bridge/test/test_sitl_bridge.py` is a `launch_testing` test that starts SITL and the Bridge on UDP and checks the outputs, arming, `/cmd_vel`, the silence and the disarm on a killed Bridge (spec 0015, [ROS2 Bridge](ros2-bridge.md#testing)). `bridge/vehkernel_bringup/test/test_bringup_launch.py` and `bridge/vehkernel_bringup/test/test_sitl_nav2.py` verify static TFs, empty-map localization, Nav2 activation, and closed-loop `NavigateToPose` goal completion and cancellation across SITL, the Bridge, and Nav2 (spec 0018). They run in the ROS2 image, not in the development container, with `colcon test` from the workspace of the guide. The environment variable `VK_SITL_EXECUTABLE` names the SITL executable of a `sitl` build; without it the SITL tests are skipped. CI builds SITL in the development container's job and passes it to the `bridge` job of the same architecture, which runs `colcon test` with `--repeat until-pass:2` for `vehkernel_bridge` as above. `test_sitl_bridge.py` takes about 25 s, since it waits out `COM_DISARM_IDLE` (10 s).
 
 ## CI jobs
 
@@ -81,7 +81,7 @@ A finding leaves its input in `build/fuzz/test/fuzz/artifacts/`. Run the target 
 | Job | Runner / environment | What it checks |
 |---|---|---|
 | `build` | `ubuntu-24.04`, `ubuntu-24.04-arm` (development container) | Configures and builds all seven presets (`c50c-v1_1`, `c50c-v1_1-bringup`, `c50c-v1_1-examples`, `sitl`, `sitl-examples`, `test`, `fuzz`), runs `ctest --preset test` and `ctest --preset sitl-examples` (with `--repeat until-pass:2`), runs `ctest --preset fuzz`, and uploads the `bundles` and `sitl-*` artifacts |
-| `bridge` | `ubuntu-24.04`, `ubuntu-24.04-arm` (`ros:jazzy-ros-base`) | Builds `bridge/` with `-DVK_CLANG_TIDY=ON` and runs `colcon test` including the L5 `test_sitl_bridge.py` test against the `sitl-*` artifact from `build` |
+| `bridge` | `ubuntu-24.04`, `ubuntu-24.04-arm` (`ros:jazzy-ros-base`) | Installs Nav2/launch-testing packages, builds `vehkernel_msgs`, `vehkernel_bridge`, and `vehkernel_bringup` with `-DVK_CLANG_TIDY=ON`, and runs `colcon test` including L5 `test_sitl_bridge.py`, `test_bringup_launch.py`, and `test_sitl_nav2.py` against the `sitl-*` artifact from `build` |
 | `host-tools-py310` | `ubuntu-24.04` (pinned Python 3.10 outside the development container) | Unpacks the `c50c-v1_1` Host Tools Bundle produced by `build` and runs the bundled host-tool unit tests (`tools/link`, `tools/log`, `tools/flash`, `tools/setup`) on Python 3.10 against pinned runtime dependencies ([ADR-0026](../adr/0026-host-tools-bundle.md), [spec 0014](../specs/0014-host-tools-on-arm64.md)) |
 | `setup-clean-os` | `ubuntu-24.04` (clean `debian:bookworm-slim` and `ubuntu:24.04` containers) | Verifies fresh-machine onboarding without pre-installed compilers, ROS2, or rosdep state: runs `vk_setup.py --role flash` and `--check` (plus exit code `2` on unsupported roles) on clean Debian 12, and runs `vk_setup.py --role companion --yes --build-bridge` and `--check` end to end on clean Ubuntu 24.04 ([ADR-0028](../adr/0028-host-environment-setup.md), [spec 0017](../specs/0017-user-environment-setup.md)) |
 
