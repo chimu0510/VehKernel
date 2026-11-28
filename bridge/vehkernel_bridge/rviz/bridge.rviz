@@ -37,6 +37,23 @@ Visualization Manager:
         Axes Radius: 0.01
       Covariance:
         Value: false
+    - Class: rviz_imu_plugin/Imu
+      Name: IMU
+      Enabled: true
+      Topic:
+        Value: /imu/data
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 5
+      Box Properties:
+        Enable Box: false
+      Axes Properties:
+        Enable Axes: true
+        Axes Length: 0.25
+        Axes Radius: 0.015
+      Acceleration Properties:
+        Enable Acceleration: false
   Tools:
     - Class: rviz_default_plugins/Interact
     - Class: rviz_default_plugins/MoveCamera

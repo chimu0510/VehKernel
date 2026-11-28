@@ -130,9 +130,9 @@ ros2 launch vehkernel_bringup navigation.launch.py \
 
 For `slam_toolbox` localization instead of `amcl`, pass `localization:=slam_toolbox mode:=localization map:=office`.
 
-In RViz2 on the desktop:
+In RViz2 on the desktop (`rviz2 -d bridge/vehkernel_bringup/rviz/navigation.rviz`):
 
-1. Set the fixed frame to `map` and verify the `/<name>/scan` and `/<name>/points` displays align with the map walls.
+1. Confirm the fixed frame is `map` and verify the `/<name>/scan` and `/<name>/points` displays align with the map walls.
 2. Use **2D Pose Estimate** to set the initial pose (required for `amcl`, or to relocalize `slam_toolbox`).
 3. Arm the vehicle and switch to `COMPANION` mode via the Bridge services (or confirm the operator has enabled `COMPANION`).
 4. Use **Nav2 Goal** to send an autonomous navigation goal.
