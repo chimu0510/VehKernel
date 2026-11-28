@@ -11,20 +11,25 @@ Visualization Manager:
     - Class: rviz_default_plugins/Grid
       Name: Grid
       Enabled: true
-      Cell Size: 1.0
-      Plane Cell Count: 20
+      Alpha: 0.35
+      Cell Size: 0.5
+      Color: 54; 60; 72
+      Line Style:
+        Line Width: 0.02
+        Value: Lines
+      Plane Cell Count: 30
       Reference Frame: <Fixed Frame>
     - Class: rviz_default_plugins/TF
       Name: TF
       Enabled: true
       Show Names: true
       Show Axes: true
-      Show Arrows: true
-      Marker Scale: 0.5
+      Show Arrows: false
+      Marker Scale: 0.35
     - Class: rviz_default_plugins/Map
       Name: Map
       Enabled: true
-      Alpha: 0.7
+      Alpha: 0.85
       Color Scheme: map
       Draw Behind: true
       Topic:
@@ -42,7 +47,7 @@ Visualization Manager:
     - Class: rviz_default_plugins/Map
       Name: Global Costmap
       Enabled: true
-      Alpha: 0.35
+      Alpha: 0.25
       Color Scheme: costmap
       Draw Behind: false
       Topic:
@@ -60,7 +65,7 @@ Visualization Manager:
     - Class: rviz_default_plugins/Map
       Name: Local Costmap
       Enabled: true
-      Alpha: 0.5
+      Alpha: 0.4
       Color Scheme: costmap
       Draw Behind: false
       Topic:
@@ -78,38 +83,45 @@ Visualization Manager:
     - Class: rviz_default_plugins/LaserScan
       Name: Front LiDAR
       Enabled: true
+      Alpha: 0.95
       Topic:
         Value: /front_lidar/scan
         Reliability Policy: Best Effort
         Durability Policy: Volatile
         History Policy: Keep Last
         Depth: 5
-      Style: Flat Squares
-      Size (m): 0.04
+      Style: Points
+      Size (Pixels): 3
       Color Transformer: FlatColor
-      Color: 255; 64; 64
+      Color: 255; 110; 90
       Decay Time: 0
     - Class: rviz_default_plugins/PointCloud2
       Name: Front Depth Cloud
       Enabled: true
+      Alpha: 0.75
       Topic:
         Value: /front_camera/points
         Reliability Policy: Best Effort
         Durability Policy: Volatile
         History Policy: Keep Last
         Depth: 5
-      Style: Flat Squares
-      Size (m): 0.02
+      Style: Points
+      Size (Pixels): 2
       Color Transformer: AxisColor
       Axis: Z
-      Autocompute Intensity Bounds: true
-      Use Rainbow: true
+      Autocompute Value Bounds:
+        Max Value: 1.5
+        Min Value: -0.15
+        Value: false
+      Use Rainbow: false
+      Min Color: 20; 95; 145
+      Max Color: 125; 235; 255
       Decay Time: 0
     - Class: rviz_default_plugins/Polygon
       Name: Footprint
       Enabled: true
-      Color: 255; 210; 0
-      Alpha: 1
+      Color: 255; 195; 75
+      Alpha: 0.95
       Topic:
         Value: /local_costmap/published_footprint
         Reliability Policy: Reliable
@@ -119,9 +131,10 @@ Visualization Manager:
     - Class: rviz_default_plugins/Path
       Name: Global Path
       Enabled: true
-      Color: 0; 220; 80
-      Alpha: 1
-      Line Style: Lines
+      Color: 64; 224; 168
+      Alpha: 0.95
+      Line Style: Billboards
+      Line Width: 0.025
       Topic:
         Value: /plan
         Reliability Policy: Reliable
@@ -131,9 +144,10 @@ Visualization Manager:
     - Class: rviz_default_plugins/Path
       Name: Local Plan
       Enabled: true
-      Color: 0; 190; 255
-      Alpha: 1
-      Line Style: Lines
+      Color: 96; 192; 255
+      Alpha: 1.0
+      Line Style: Billboards
+      Line Width: 0.03
       Topic:
         Value: /local_plan
         Reliability Policy: Reliable
@@ -149,13 +163,13 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Depth: 5
-      Keep: 200
+      Keep: 150
       Position Tolerance: 0.05
       Angle Tolerance: 0.1
       Shape:
         Value: Axes
-        Axes Length: 0.15
-        Axes Radius: 0.01
+        Axes Length: 0.14
+        Axes Radius: 0.008
       Covariance:
         Value: false
     - Class: rviz_imu_plugin/Imu
@@ -171,13 +185,20 @@ Visualization Manager:
         Enable Box: false
       Axes Properties:
         Enable Axes: true
-        Axes Length: 0.25
-        Axes Radius: 0.015
+        Axes Length: 0.22
+        Axes Radius: 0.012
       Acceleration Properties:
         Enable Acceleration: false
     - Class: nav2_rviz_plugins/ParticleCloud
       Name: AMCL Particles
       Enabled: true
+      Alpha: 0.5
+      Color: 180; 130; 255
+      Shape:
+        Shaft Length: 0.12
+        Shaft Radius: 0.006
+        Head Length: 0.04
+        Head Radius: 0.015
       Topic:
         Value: /particle_cloud
         Reliability Policy: Best Effort
@@ -206,14 +227,15 @@ Visualization Manager:
         History Policy: Keep Last
         Depth: 5
   Global Options:
+    Background Color: 24; 27; 34
     Fixed Frame: map
     Frame Rate: 30
   Name: root
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 6
+      Distance: 5.5
       Focal Point: {X: 0, Y: 0, Z: 0}
-      Pitch: 1.1
+      Pitch: 1.05
       Yaw: 0.8
       Target Frame: base_link

@@ -9,16 +9,18 @@ Visualization Manager:
     - Class: rviz_default_plugins/Grid
       Name: Grid
       Enabled: true
+      Alpha: 0.35
       Cell Size: 0.5
-      Plane Cell Count: 20
+      Color: 54; 60; 72
+      Plane Cell Count: 24
       Reference Frame: base_link
     - Class: rviz_default_plugins/TF
       Name: TF
       Enabled: true
       Show Names: true
       Show Axes: true
-      Show Arrows: true
-      Marker Scale: 1
+      Show Arrows: false
+      Marker Scale: 0.4
     - Class: rviz_default_plugins/Odometry
       Name: Odometry
       Enabled: true
@@ -61,6 +63,7 @@ Visualization Manager:
     - Class: rviz_default_plugins/FocusCamera
     - Class: rviz_default_plugins/Measure
   Global Options:
+    Background Color: 24; 27; 34
     Fixed Frame: odom
     Frame Rate: 30
   Name: root
