@@ -120,6 +120,13 @@ def resolve_map_yaml(map_arg: str) -> Path:
     return candidate.resolve()
 
 
+class NoAliasDumper(yaml.SafeDumper):
+    """SafeDumper that never emits YAML anchors or aliases (forbidden by rcl)."""
+
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
+
+
 def write_temp_yaml(data: dict[str, Any], *, prefix: str = "vehkernel_") -> str:
     """Write a parameter dict to a temporary YAML file and return its path."""
     with tempfile.NamedTemporaryFile(
@@ -129,7 +136,7 @@ def write_temp_yaml(data: dict[str, Any], *, prefix: str = "vehkernel_") -> str:
         suffix=".yaml",
         delete=False,
     ) as fh:
-        yaml.safe_dump(data, fh, sort_keys=False)
+        yaml.dump(data, fh, Dumper=NoAliasDumper, sort_keys=False)
         return fh.name
 
 
@@ -168,6 +175,7 @@ def build_merged_nav2_params_file(
 
 
 __all__ = [
+    "NoAliasDumper",
     "ProfileError",
     "build_merged_nav2_params_file",
     "load_vehicle_profile",

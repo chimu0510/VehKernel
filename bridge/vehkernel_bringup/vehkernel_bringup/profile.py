@@ -7,6 +7,7 @@ No ROS2 or ``jsonschema`` imports are permitted in this module.
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 import tomllib
@@ -931,12 +932,12 @@ def generate_nav2_overlay(
         },
         "local_costmap": {
             "local_costmap": {
-                "ros__parameters": dict(costmap_common),
+                "ros__parameters": copy.deepcopy(costmap_common),
             }
         },
         "global_costmap": {
             "global_costmap": {
-                "ros__parameters": dict(costmap_common),
+                "ros__parameters": copy.deepcopy(costmap_common),
             }
         },
     }

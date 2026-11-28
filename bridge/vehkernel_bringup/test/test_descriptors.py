@@ -188,3 +188,58 @@ def test_vehkernel_repos_is_valid_and_commit_pinned() -> None:
             assert desc.source_repo in repos, (
                 f"{desc_path.name}: source_repo {desc.source_repo!r} missing from {repos_path}"
             )
+
+
+def test_nav2_overlay_does_not_share_costmap_objects() -> None:
+    profile = load_profile(_PKG_ROOT / "vehicles" / "wheeltec-4wd-diff.toml")
+    overlay = generate_nav2_overlay(profile)
+    local_cm = overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    global_cm = overlay["global_costmap"]["global_costmap"]["ros__parameters"]
+
+    assert local_cm is not global_cm
+    assert local_cm["obstacle_layer"] is not global_cm["obstacle_layer"]
+    assert local_cm["voxel_layer"] is not global_cm["voxel_layer"]
+    assert local_cm["obstacle_layer"]["front_lidar"] is not global_cm["obstacle_layer"]["front_lidar"]
+    assert local_cm["voxel_layer"]["front_camera"] is not global_cm["voxel_layer"]["front_camera"]
+
+
+def test_merged_nav2_params_and_write_temp_yaml_emit_no_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
+    yaml = pytest.importorskip("yaml")
+    pytest.importorskip("ament_index_python")
+    from vehkernel_bringup import launch_helpers
+
+    monkeypatch.setattr(launch_helpers, "package_share_dir", lambda: _PKG_ROOT)
+    profile = load_profile(_PKG_ROOT / "vehicles" / "wheeltec-4wd-diff.toml")
+    merged_path = Path(launch_helpers.build_merged_nav2_params_file(profile))
+    try:
+        merged_text = merged_path.read_text(encoding="utf-8")
+    finally:
+        merged_path.unlink(missing_ok=True)
+
+    tokens = list(yaml.scan(merged_text))
+    assert not any(isinstance(tok, (yaml.AnchorToken, yaml.AliasToken)) for tok in tokens)
+
+    loaded = yaml.safe_load(merged_text)
+    assert isinstance(loaded, dict)
+    for costmap_key in ("local_costmap", "global_costmap"):
+        cm = loaded[costmap_key][costmap_key]["ros__parameters"]
+        assert cm["obstacle_layer"]["front_lidar"]["topic"] == "/front_lidar/scan"
+        assert cm["voxel_layer"]["front_camera"]["topic"] == "/front_camera/points"
+
+    shared_dict = {"topic": "/scan", "data_type": "LaserScan"}
+    shared_list = [0.1, 0.2]
+    alias_payload = {"first": shared_dict, "second": shared_dict, "a": shared_list, "b": shared_list}
+    alias_path = Path(launch_helpers.write_temp_yaml(alias_payload))
+    try:
+        alias_text = alias_path.read_text(encoding="utf-8")
+    finally:
+        alias_path.unlink(missing_ok=True)
+
+    alias_tokens = list(yaml.scan(alias_text))
+    assert not any(isinstance(tok, (yaml.AnchorToken, yaml.AliasToken)) for tok in alias_tokens)
+    assert yaml.safe_load(alias_text) == {
+        "first": {"topic": "/scan", "data_type": "LaserScan"},
+        "second": {"topic": "/scan", "data_type": "LaserScan"},
+        "a": [0.1, 0.2],
+        "b": [0.1, 0.2],
+    }
