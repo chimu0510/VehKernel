@@ -1339,7 +1339,10 @@ def test_companion_with_navigation_apply_idempotency_and_build():
     ] in argvs
     colcon_cmds = [c["argv"] for c in env.commands if c["argv"][0] == "bash"]
     assert len(colcon_cmds) == 1
-    assert f"colcon build --base-paths {repo / 'bridge'} {ws / 'src'}" in colcon_cmds[0][2]
+    assert (
+        f"colcon build --base-paths {repo / 'bridge'} {ws / 'src'} --packages-ignore Vehkernel"
+        in colcon_cmds[0][2]
+    )
 
     # Second run with nav packages already installed skips apt-get install.
     env2 = FakeSystemEnv(

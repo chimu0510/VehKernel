@@ -1344,7 +1344,7 @@ class SetupRunner:
                 quoted_paths = " ".join(shlex.quote(p) for p in from_paths)
                 colcon_script = (
                     f"set -e; source {shlex.quote(str(ROS_SETUP_BASH))} && "
-                    f"colcon build --base-paths {quoted_paths}"
+                    f"colcon build --base-paths {quoted_paths} --packages-ignore Vehkernel"
                 )
             else:
                 colcon_script = (
