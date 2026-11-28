@@ -1206,12 +1206,18 @@ def test_desktop_apply_installs_rviz_and_teleop():
         "-y",
         "ros-jazzy-rviz2",
         "ros-jazzy-rviz-imu-plugin",
+        "ros-jazzy-nav2-rviz-plugins",
         "ros-jazzy-teleop-twist-keyboard",
     ] in env.command_argvs()
 
 
 def test_desktop_check_domain_ufw_and_clock():
-    base_pkgs = {"ros-jazzy-rviz2", "ros-jazzy-rviz-imu-plugin", "ros-jazzy-teleop-twist-keyboard"}
+    base_pkgs = {
+        "ros-jazzy-rviz2",
+        "ros-jazzy-rviz-imu-plugin",
+        "ros-jazzy-nav2-rviz-plugins",
+        "ros-jazzy-teleop-twist-keyboard",
+    }
     base_files = {
         vk_setup.ROS_LIST_PATH: b"deb ...\n",
         vk_setup.ROS_SETUP_BASH: b"# ros\n",
@@ -1235,6 +1241,15 @@ def test_desktop_check_domain_ufw_and_clock():
     assert "[WARN] desktop:ufw:" in warn_env.output
     assert "[WARN] desktop:clock-sync:" in warn_env.output
 
+    # Missing ros-jazzy-nav2-rviz-plugins -> FAIL (exit 1).
+    missing_nav2_rviz = FakeSystemEnv(
+        bins={"dpkg-query", "systemctl"},
+        packages={"ros-jazzy-rviz2", "ros-jazzy-rviz-imu-plugin", "ros-jazzy-teleop-twist-keyboard"},
+        files=base_files,
+    )
+    assert vk_setup.main(["--role", "desktop", "--check"], env=missing_nav2_rviz) == 1
+    assert "[FAIL] pkg:ros-jazzy-nav2-rviz-plugins:" in missing_nav2_rviz.output
+
     # Invalid ROS_DOMAIN_ID -> FAIL (exit 1).
     bad_env = FakeSystemEnv(
         bins={"dpkg-query", "systemctl"},
@@ -1244,6 +1259,376 @@ def test_desktop_check_domain_ufw_and_clock():
     )
     assert vk_setup.main(["--role", "desktop", "--check"], env=bad_env) == 1
     assert "[FAIL] desktop:ros-domain-id:" in bad_env.output
+
+
+# ---------------------------------------------------------------------------
+# Role: companion --with-navigation and --vehicle
+# ---------------------------------------------------------------------------
+
+
+def _repo_nav_files(repo: Path) -> dict[Path, bytes]:
+    bringup = repo / "bridge" / "vehkernel_bringup"
+    real_bringup = Path(__file__).resolve().parents[3] / "bridge" / "vehkernel_bringup"
+    real_repos = Path(__file__).resolve().parents[3] / "bridge" / "vehkernel.repos"
+    return {
+        repo / "bridge" / "vehkernel_bridge" / "package.xml": b"<package/>\n",
+        bringup / "package.xml": (real_bringup / "package.xml").read_bytes(),
+        repo / "bridge" / "vehkernel.repos": real_repos.read_bytes(),
+        bringup / "vehicles" / "wheeltec-4wd-diff.toml": (
+            real_bringup / "vehicles" / "wheeltec-4wd-diff.toml"
+        ).read_bytes(),
+        bringup / "vehicles" / "sitl.toml": (real_bringup / "vehicles" / "sitl.toml").read_bytes(),
+        bringup / "sensors" / "lslidar-n10p.toml": (real_bringup / "sensors" / "lslidar-n10p.toml").read_bytes(),
+        bringup / "sensors" / "orbbec-astra-s.toml": (real_bringup / "sensors" / "orbbec-astra-s.toml").read_bytes(),
+    }
+
+
+def test_companion_with_navigation_apply_idempotency_and_build():
+    repo = Path("/work/VehKernel")
+    ws = Path("/home/pilot/vk_ws")
+    files = {
+        vk_setup.ROS_LIST_PATH: b"deb ...\n",
+        vk_setup.ROSDEP_DEFAULT_LIST: b"yaml ...\n",
+        **_repo_nav_files(repo),
+    }
+    env = FakeSystemEnv(
+        files=files,
+        packages={"python3-serial", "stm32flash", *vk_setup.COMPANION_ROS_PACKAGES},
+        user_groups={"dialout"},
+    )
+    rc = vk_setup.main(
+        [
+            "--role",
+            "companion",
+            "--with-navigation",
+            "--build-bridge",
+            "--workspace",
+            str(ws),
+            "--repo-dir",
+            str(repo),
+            "--yes",
+        ],
+        env=env,
+    )
+    assert rc == 0
+
+    argvs = env.command_argvs()
+    assert [
+        "sudo",
+        "env",
+        "DEBIAN_FRONTEND=noninteractive",
+        "apt-get",
+        "install",
+        "-y",
+        *vk_setup.COMPANION_NAV_PACKAGES,
+    ] in argvs
+    assert ["vcs", "import", "--skip-existing", str(ws / "src")] in argvs
+    vcs_cmd = next(c for c in env.commands if c["argv"][0] == "vcs")
+    assert vcs_cmd["input"] == files[repo / "bridge" / "vehkernel.repos"]
+
+    assert [
+        "rosdep",
+        "install",
+        "--from-paths",
+        str(repo / "bridge"),
+        str(ws / "src"),
+        "--ignore-src",
+        "--rosdistro",
+        "jazzy",
+        "-y",
+    ] in argvs
+    colcon_cmds = [c["argv"] for c in env.commands if c["argv"][0] == "bash"]
+    assert len(colcon_cmds) == 1
+    assert f"colcon build --base-paths {repo / 'bridge'} {ws / 'src'}" in colcon_cmds[0][2]
+
+    # Second run with nav packages already installed skips apt-get install.
+    env2 = FakeSystemEnv(
+        files=env.files,
+        packages={
+            "python3-serial",
+            "stm32flash",
+            *vk_setup.COMPANION_ROS_PACKAGES,
+            *vk_setup.COMPANION_NAV_PACKAGES,
+        },
+        user_groups={"dialout"},
+    )
+    assert (
+        vk_setup.main(
+            [
+                "--role",
+                "companion",
+                "--with-navigation",
+                "--workspace",
+                str(ws),
+                "--repo-dir",
+                str(repo),
+                "--yes",
+            ],
+            env=env2,
+        )
+        == 0
+    )
+    assert not any("apt-get" in cmd for cmd in env2.command_argvs())
+
+
+def test_companion_with_navigation_check_pass_and_fail():
+    ws = Path("/home/pilot/vk_ws")
+    udev_bytes = (SETUP_DIR / "udev" / "99-vehkernel.rules").read_bytes()
+    good_env = FakeSystemEnv(
+        bins={"sudo", "dpkg-query", "systemctl", "g++", "colcon", "rosdep", "vcs"},
+        packages={
+            "python3-serial",
+            "stm32flash",
+            *vk_setup.COMPANION_ROS_PACKAGES,
+            *vk_setup.COMPANION_NAV_PACKAGES,
+        },
+        user_groups={"dialout"},
+        files={
+            vk_setup.UDEV_DEST: udev_bytes,
+            vk_setup.ROS_LIST_PATH: b"deb ...\n",
+            vk_setup.ROS_SETUP_BASH: b"# ros\n",
+            vk_setup.ROSDEP_DEFAULT_LIST: b"yaml ...\n",
+            ws / "install" / "setup.bash": b"# ws\n",
+        },
+        dirs={Path("/run/systemd/system"), ws / "install" / "vehkernel_bringup"},
+    )
+    assert (
+        vk_setup.main(
+            ["--role", "companion", "--with-navigation", "--workspace", str(ws), "--check"],
+            env=good_env,
+        )
+        == 0
+    )
+    assert "[PASS] companion:navigation-build:" in good_env.output
+
+    bad_env = FakeSystemEnv(
+        bins={"sudo", "dpkg-query", "systemctl", "g++", "colcon", "rosdep"},
+        packages={"python3-serial", "stm32flash", *vk_setup.COMPANION_ROS_PACKAGES},
+        user_groups={"dialout"},
+        files={
+            vk_setup.UDEV_DEST: udev_bytes,
+            vk_setup.ROS_LIST_PATH: b"deb ...\n",
+            vk_setup.ROS_SETUP_BASH: b"# ros\n",
+            vk_setup.ROSDEP_DEFAULT_LIST: b"yaml ...\n",
+        },
+    )
+    assert (
+        vk_setup.main(
+            ["--role", "companion", "--with-navigation", "--workspace", str(ws), "--check"],
+            env=bad_env,
+        )
+        == 1
+    )
+    assert "[FAIL] pkg:ros-jazzy-navigation2:" in bad_env.output
+    assert "[FAIL] cmd:vcs:" in bad_env.output
+    assert "[FAIL] companion:navigation-build:" in bad_env.output
+
+
+def test_companion_vehicle_wheeltec_udev_rules_and_apt_deps():
+    repo = Path("/work/VehKernel")
+    ws = Path("/home/pilot/vk_ws")
+    files = {
+        vk_setup.ROS_LIST_PATH: b"deb ...\n",
+        vk_setup.ROSDEP_DEFAULT_LIST: b"yaml ...\n",
+        **_repo_nav_files(repo),
+    }
+    env = FakeSystemEnv(
+        files=files,
+        packages={"python3-serial", "stm32flash", *vk_setup.COMPANION_ROS_PACKAGES, *vk_setup.COMPANION_NAV_PACKAGES},
+        user_groups={"dialout"},
+    )
+    rc = vk_setup.main(
+        [
+            "--role",
+            "companion",
+            "--with-navigation",
+            "--vehicle",
+            "wheeltec-4wd-diff",
+            "--workspace",
+            str(ws),
+            "--repo-dir",
+            str(repo),
+            "--yes",
+        ],
+        env=env,
+    )
+    assert rc == 0
+
+    rules_bytes = env.files.get(vk_setup.UDEV_SENSORS_DEST)
+    assert rules_bytes is not None
+    rules_text = rules_bytes.decode("utf-8")
+    assert EXPECTED_SPDX in rules_text
+    assert (
+        'SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", '
+        'SYMLINK+="vk-front_lidar", GROUP="dialout", MODE="0660", TAG+="uaccess", '
+        'ENV{ID_MM_DEVICE_IGNORE}="1"'
+    ) in rules_text
+    assert (
+        'SUBSYSTEM=="usb", ATTR{idVendor}=="2bc5", ATTR{idProduct}=="0402", '
+        'MODE="0660", GROUP="plugdev", TAG+="uaccess"'
+    ) in rules_text
+
+    # Sensor apt_deps from lslidar-n10p and orbbec-astra-s are installed when --with-navigation is set.
+    assert [
+        "sudo",
+        "env",
+        "DEBIAN_FRONTEND=noninteractive",
+        "apt-get",
+        "install",
+        "-y",
+        "libpcap-dev",
+        "libopenni2-dev",
+        "ros-jazzy-magic-enum",
+        "libuvc-dev",
+        "libgoogle-glog-dev",
+        "nlohmann-json3-dev",
+    ] in env.command_argvs()
+    assert ["sudo", "usermod", "-aG", "plugdev", "pilot"] in env.command_argvs()
+
+    # Check mode passes when rules and sensor apt_deps are present.
+    udev_bytes = (SETUP_DIR / "udev" / "99-vehkernel.rules").read_bytes()
+    check_env = FakeSystemEnv(
+        bins={"sudo", "dpkg-query", "systemctl", "g++", "colcon", "rosdep", "vcs"},
+        packages={
+            "python3-serial",
+            "stm32flash",
+            *vk_setup.COMPANION_ROS_PACKAGES,
+            *vk_setup.COMPANION_NAV_PACKAGES,
+            "libpcap-dev",
+            "libopenni2-dev",
+            "ros-jazzy-magic-enum",
+            "libuvc-dev",
+            "libgoogle-glog-dev",
+            "nlohmann-json3-dev",
+        },
+        user_groups={"dialout", "plugdev"},
+        files={
+            **files,
+            vk_setup.UDEV_DEST: udev_bytes,
+            vk_setup.ROS_SETUP_BASH: b"# ros\n",
+            vk_setup.UDEV_SENSORS_DEST: rules_bytes,
+            ws / "install" / "setup.bash": b"# ws\n",
+        },
+        dirs={Path("/run/systemd/system"), ws / "install" / "vehkernel_bringup"},
+    )
+    assert (
+        vk_setup.main(
+            [
+                "--role",
+                "companion",
+                "--with-navigation",
+                "--vehicle",
+                "wheeltec-4wd-diff",
+                "--workspace",
+                str(ws),
+                "--repo-dir",
+                str(repo),
+                "--check",
+            ],
+            env=check_env,
+        )
+        == 0
+    )
+    assert "[PASS] udev:99-vehkernel-sensors.rules:" in check_env.output
+
+    # Check mode fails when sensor rules are missing or stale.
+    bad_rules_env = FakeSystemEnv(
+        bins={"sudo", "dpkg-query", "systemctl", "g++", "colcon", "rosdep", "vcs"},
+        packages=check_env.packages,
+        user_groups={"dialout", "plugdev"},
+        files={
+            **files,
+            vk_setup.UDEV_DEST: udev_bytes,
+            vk_setup.ROS_SETUP_BASH: b"# ros\n",
+            ws / "install" / "setup.bash": b"# ws\n",
+        },
+        dirs={Path("/run/systemd/system"), ws / "install" / "vehkernel_bringup"},
+    )
+    assert (
+        vk_setup.main(
+            [
+                "--role",
+                "companion",
+                "--with-navigation",
+                "--vehicle",
+                "wheeltec-4wd-diff",
+                "--workspace",
+                str(ws),
+                "--repo-dir",
+                str(repo),
+                "--check",
+            ],
+            env=bad_rules_env,
+        )
+        == 1
+    )
+    assert "[FAIL] udev:99-vehkernel-sensors.rules:" in bad_rules_env.output
+
+
+def test_companion_vehicle_sitl_skips_sensor_udev_rules():
+    repo = Path("/work/VehKernel")
+    files = {
+        vk_setup.ROS_LIST_PATH: b"deb ...\n",
+        vk_setup.ROSDEP_DEFAULT_LIST: b"yaml ...\n",
+        **_repo_nav_files(repo),
+    }
+    env = FakeSystemEnv(
+        files=files,
+        packages={"python3-serial", "stm32flash", *vk_setup.COMPANION_ROS_PACKAGES},
+        user_groups={"dialout"},
+    )
+    rc = vk_setup.main(
+        [
+            "--role",
+            "companion",
+            "--vehicle",
+            "sitl",
+            "--repo-dir",
+            str(repo),
+            "--yes",
+        ],
+        env=env,
+    )
+    assert rc == 0
+    assert vk_setup.UDEV_SENSORS_DEST not in env.files
+    assert "skipping /etc/udev/rules.d/99-vehkernel-sensors.rules" in env.output
+
+
+def test_vehicle_lazy_tomllib_guard_on_python_310(monkeypatch):
+    repo = Path("/work/VehKernel")
+    files = {
+        vk_setup.ROS_LIST_PATH: b"deb ...\n",
+        **_repo_nav_files(repo),
+    }
+
+    # Non-vehicle roles succeed even if tomllib is absent (Python 3.10 CI).
+    monkeypatch.setitem(sys.modules, "tomllib", None)
+    flash_env = FakeSystemEnv(packages={"python3-serial", "stm32flash", "openocd"}, user_groups={"dialout", "plugdev"})
+    assert vk_setup.main(["--role", "flash", "--dry-run"], env=flash_env) == 0
+
+    # --vehicle raises UsageError (exit code 2) when sys.version_info < (3, 11).
+    monkeypatch.setattr(vk_setup.sys, "version_info", (3, 10, 12, "final", 0))
+    veh_env = FakeSystemEnv(files=files)
+    assert (
+        vk_setup.main(
+            ["--role", "companion", "--vehicle", "sitl", "--repo-dir", str(repo), "--dry-run"],
+            env=veh_env,
+        )
+        == 2
+    )
+    assert "Python 3.11+" in veh_env.error_output
+
+    # Also raises UsageError cleanly if tomllib itself cannot be imported.
+    monkeypatch.setattr(vk_setup.sys, "version_info", (3, 12, 0, "final", 0))
+    veh_env2 = FakeSystemEnv(files=files)
+    assert (
+        vk_setup.main(
+            ["--role", "companion", "--vehicle", "sitl", "--repo-dir", str(repo), "--dry-run"],
+            env=veh_env2,
+        )
+        == 2
+    )
+    assert "tomllib" in veh_env2.error_output
 
 
 # ---------------------------------------------------------------------------

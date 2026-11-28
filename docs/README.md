@@ -28,6 +28,7 @@
 | [Flashing](guide/flashing.md) | SWD, the serial flasher, remote `deploy.py`, rebooting into the bootloader |
 | [Companion computer](guide/companion-computer.md) | Host tools bundle, unpacking, parameters, flashing, clock synchronization, the Bridge |
 | [ROS2 Bridge](guide/ros2-bridge.md) | Installing ROS2 Jazzy, building and running the Bridge, topics, services, parameters, frames, silence |
+| [Autonomous navigation](guide/navigation.md) | Vehicle profiles, sensor descriptors, `vk_setup.py --with-navigation`, mapping, localization, and Nav2 |
 | [Driving the wheels](guide/driving.md) | Safety conditions, arming, motor bring-up, driving, odometry, remote control |
 | [Link monitor](guide/link-monitor.md) | Live view, checks, attitude, parameters, recording a log |
 | [Local display](guide/local-display.md) | Status bar, pages, user key, local menu, display protection |

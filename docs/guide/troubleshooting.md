@@ -176,3 +176,10 @@ tools/setup/vk_setup.py --role <dev|flash|companion|desktop> --check
     systemctl --user start vehkernel-bridge.service
     ```
   - On C50C V1.1, you can also keep the Bridge on `SERIAL1` (`/dev/vehkernel-link`) while connecting `link_monitor.py` to `SERIAL2` (`/dev/vehkernel-download`), as both ports run independent Links.
+
+### USB `over-current change` on Raspberry Pi 5 with LiDAR and depth camera
+
+- **Cause:** Concurrent high-draw USB peripherals (such as the LSLiDAR N10P, Orbbec Astra S depth camera, and C50C V1.1) exceed the Raspberry Pi 5's unassisted USB port current limit, causing the kernel (`xhci-hcd`) to log `over-current change` and reset or drop sensors.
+- **Fix:**
+  - Connect the LiDAR and depth camera through a **powered USB hub** ([Autonomous navigation](navigation.md#hardware-notes-raspberry-pi-5)), or
+  - If powered from an official 27 W USB-PD supply, add `usb_max_current_enable=1` to `/boot/firmware/config.txt` and reboot.

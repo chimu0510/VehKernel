@@ -43,6 +43,7 @@ ROS_SOURCES_PATH = Path("/etc/apt/sources.list.d/ros2.sources")
 ROSDEP_DEFAULT_LIST = Path("/etc/ros/rosdep/sources.list.d/20-default.list")
 
 UDEV_DEST = Path("/etc/udev/rules.d/99-vehkernel.rules")
+UDEV_SENSORS_DEST = Path("/etc/udev/rules.d/99-vehkernel-sensors.rules")
 RUN_UDEV_DIR = Path("/run/udev")
 RUN_SYSTEMD_DIR = Path("/run/systemd/system")
 LINGER_DIR = Path("/var/lib/systemd/linger")
@@ -63,9 +64,19 @@ COMPANION_ROS_PACKAGES: tuple[str, ...] = (
     "python3-rosdep",
     "git",
 )
+COMPANION_NAV_PACKAGES: tuple[str, ...] = (
+    "ros-jazzy-navigation2",
+    "ros-jazzy-nav2-bringup",
+    "ros-jazzy-slam-toolbox",
+    "ros-jazzy-robot-state-publisher",
+    "ros-jazzy-nav2-map-server",
+    "ros-jazzy-nav2-amcl",
+    "python3-vcstool",
+)
 DESKTOP_ROS_PACKAGES: tuple[str, ...] = (
     "ros-jazzy-rviz2",
     "ros-jazzy-rviz-imu-plugin",
+    "ros-jazzy-nav2-rviz-plugins",
     "ros-jazzy-teleop-twist-keyboard",
 )
 
@@ -464,6 +475,197 @@ def is_ros2_repo_configured(env: SystemEnv) -> bool:
     )
 
 
+@dataclasses.dataclass(frozen=True)
+class VehicleSetupConfig:
+    """Resolved vehicle profile data needed by companion setup and --check."""
+
+    name: str
+    profile_path: Path
+    apt_deps: tuple[str, ...]
+    udev_groups: tuple[str, ...]
+    udev_rules_bytes: bytes | None
+
+
+def _load_toml_file(path: Path, env: SystemEnv) -> dict[str, object]:
+    """Load a TOML file using lazy tomllib import (Ubuntu 24.04 Python 3.11+ only)."""
+    if sys.version_info < (3, 11):
+        raise UsageError(
+            "--vehicle requires Python 3.11+ (tomllib, standard on Ubuntu 24.04). "
+            f"Current Python is {sys.version_info[0]}.{sys.version_info[1]}."
+        )
+    try:
+        import tomllib
+    except ImportError as exc:
+        raise UsageError(
+            "--vehicle requires Python 3.11+ tomllib (standard on Ubuntu 24.04)."
+        ) from exc
+
+    raw = env.read_bytes(path)
+    if raw is None:
+        raise SetupError(f"TOML file not found: {path}")
+    try:
+        return tomllib.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise SetupError(f"Invalid TOML in {path}: {exc}") from exc
+
+
+def _resolve_vehicle_profile_path(
+    env: SystemEnv,
+    profile_arg: str,
+    repo_dir: Path | None,
+) -> Path:
+    """Resolve --vehicle <profile> as either a direct TOML path or a shipped profile name."""
+    candidate = expand_path(profile_arg, env.home)
+    if not candidate.is_absolute():
+        candidate = env.cwd / candidate
+    if env.path_exists(candidate):
+        return candidate
+
+    if repo_dir is None:
+        raise SetupError(
+            f"Cannot resolve vehicle profile '{profile_arg}'. "
+            "Run from a Vehkernel checkout, pass --repo-dir <path>, or pass a path to a .toml profile."
+        )
+
+    filename = profile_arg if profile_arg.endswith(".toml") else f"{profile_arg}.toml"
+    shipped = repo_dir / "bridge" / "vehkernel_bringup" / "vehicles" / filename
+    if not env.path_exists(shipped):
+        raise SetupError(f"Vehicle profile '{profile_arg}' not found at {shipped}")
+    return shipped
+
+
+def _resolve_sensor_descriptor_path(
+    env: SystemEnv,
+    model: str,
+    profile_path: Path,
+    repo_dir: Path | None,
+) -> Path:
+    """Resolve sensors/<model>.toml relative to the profile or repository checkout."""
+    candidates: list[Path] = []
+    if profile_path.parent.name == "vehicles":
+        candidates.append(profile_path.parent.parent / "sensors" / f"{model}.toml")
+    if repo_dir is not None:
+        candidates.append(repo_dir / "bridge" / "vehkernel_bringup" / "sensors" / f"{model}.toml")
+    for candidate in candidates:
+        if env.path_exists(candidate):
+            return candidate
+    expected = candidates[0] if candidates else Path(f"sensors/{model}.toml")
+    raise SetupError(f"Sensor descriptor '{model}' not found at {expected}")
+
+
+def load_vehicle_setup_config(
+    env: SystemEnv,
+    profile_arg: str,
+    explicit_repo_dir: str | None,
+) -> VehicleSetupConfig:
+    """Parse a vehicle profile and its sensor descriptors for udev rules and apt_deps."""
+    repo_dir = find_repo_dir(env, explicit_repo_dir, Path("bridge/vehkernel_bringup/package.xml"))
+    profile_path = _resolve_vehicle_profile_path(env, profile_arg, repo_dir)
+    profile = _load_toml_file(profile_path, env)
+
+    profile_name = str(profile.get("name") or profile_path.stem)
+    raw_sensors = profile.get("sensor", [])
+    if not isinstance(raw_sensors, list):
+        raise SetupError(f"Invalid [[sensor]] list in {profile_path}")
+
+    apt_deps: list[str] = []
+    seen_deps: set[str] = set()
+    udev_groups: list[str] = []
+    seen_groups: set[str] = set()
+    rule_lines: list[str] = []
+
+    for entry in raw_sensors:
+        if not isinstance(entry, dict):
+            raise SetupError(f"Invalid [[sensor]] entry in {profile_path}")
+        sensor_name = str(entry.get("name") or "")
+        model = str(entry.get("model") or "")
+        interface = entry.get("interface", {})
+        if not sensor_name or not model or not isinstance(interface, dict):
+            raise SetupError(f"Sensor entry in {profile_path} must define name, model, and interface")
+
+        desc_path = _resolve_sensor_descriptor_path(env, model, profile_path, repo_dir)
+        desc = _load_toml_file(desc_path, env)
+        sensor_meta = desc.get("sensor", {})
+        if not isinstance(sensor_meta, dict):
+            raise SetupError(f"Invalid [sensor] table in {desc_path}")
+
+        for dep in sensor_meta.get("apt_deps", []):
+            dep_str = str(dep)
+            if dep_str not in seen_deps:
+                seen_deps.add(dep_str)
+                apt_deps.append(dep_str)
+
+        kind = str(interface.get("kind") or "")
+        if kind not in ("serial", "usb"):
+            continue
+
+        vendor = str(interface.get("vendor") or "")
+        product = str(interface.get("product") or "")
+        if not vendor or not product:
+            raise SetupError(
+                f"Sensor '{sensor_name}' ({kind}) in {profile_path} must specify interface.vendor and interface.product"
+            )
+
+        if kind == "serial":
+            group = str(sensor_meta.get("udev_group") or "dialout")
+            parts = [
+                'SUBSYSTEM=="tty"',
+                f'ATTRS{{idVendor}}=="{vendor}"',
+                f'ATTRS{{idProduct}}=="{product}"',
+            ]
+            serial = interface.get("serial")
+            if serial:
+                parts.append(f'ATTRS{{serial}}=="{serial}"')
+            port_path = interface.get("port_path")
+            if port_path:
+                parts.append(f'ENV{{ID_PATH}}=="{port_path}"')
+            parts.extend([
+                f'SYMLINK+="vk-{sensor_name}"',
+                f'GROUP="{group}"',
+                'MODE="0660"',
+                'TAG+="uaccess"',
+                'ENV{ID_MM_DEVICE_IGNORE}="1"',
+            ])
+        else:
+            group = str(sensor_meta.get("udev_group") or "plugdev")
+            parts = [
+                'SUBSYSTEM=="usb"',
+                f'ATTR{{idVendor}}=="{vendor}"',
+                f'ATTR{{idProduct}}=="{product}"',
+            ]
+            serial = interface.get("serial")
+            if serial:
+                parts.append(f'ATTR{{serial}}=="{serial}"')
+            parts.extend([
+                'MODE="0660"',
+                f'GROUP="{group}"',
+                'TAG+="uaccess"',
+            ])
+
+        if group not in seen_groups:
+            seen_groups.add(group)
+            udev_groups.append(group)
+        rule_lines.append(", ".join(parts))
+
+    udev_rules_bytes: bytes | None = None
+    if rule_lines:
+        spdx = "SPDX-License-Identifier"
+        header = (
+            f"# {spdx}: GPL-3.0-or-later\n"
+            f"# Sensor udev rules for vehicle profile '{profile_name}' (ADR-0028, ADR-0029).\n"
+            "# Generated by tools/setup/vk_setup.py; do not edit by hand.\n"
+        )
+        udev_rules_bytes = (header + "\n".join(rule_lines) + "\n").encode("utf-8")
+
+    return VehicleSetupConfig(
+        name=profile_name,
+        profile_path=profile_path,
+        apt_deps=tuple(apt_deps),
+        udev_groups=tuple(udev_groups),
+        udev_rules_bytes=udev_rules_bytes,
+    )
+
+
 class SetupRunner:
     """Executes apply, --dry-run, or --check across selected roles."""
 
@@ -681,6 +883,13 @@ class SetupRunner:
     # Shared helpers: serial/udev/ModemManager/brltty and ROS2 Jazzy repo
     # ------------------------------------------------------------------
 
+    def _reload_udev(self) -> None:
+        if self.env.which("udevadm") is not None and self.env.is_dir(RUN_UDEV_DIR):
+            self.run_action(["udevadm", "control", "--reload-rules"], privileged=True)
+            self.run_action(["udevadm", "trigger"], privileged=True)
+        else:
+            self.out("[skip] udevadm or /run/udev unavailable; skipping udev reload")
+
     def apply_serial_prereqs(self, *, include_openocd: bool, include_plugdev: bool) -> None:
         pkgs = FLASH_PACKAGES if include_openocd else SERIAL_BASE_PACKAGES
         self.ensure_apt_packages(pkgs)
@@ -695,11 +904,7 @@ class SetupRunner:
         udev_bytes = self._template_bytes(Path("udev/99-vehkernel.rules"))
         changed = self.write_privileged_file(UDEV_DEST, udev_bytes, mode=0o644)
         if changed:
-            if self.env.which("udevadm") is not None and self.env.is_dir(RUN_UDEV_DIR):
-                self.run_action(["udevadm", "control", "--reload-rules"], privileged=True)
-                self.run_action(["udevadm", "trigger"], privileged=True)
-            else:
-                self.out("[skip] udevadm or /run/udev unavailable; skipping udev reload")
+            self._reload_udev()
 
         if self.env.systemd_running():
             if self.env.service_is_active("ModemManager.service"):
@@ -1031,9 +1236,40 @@ class SetupRunner:
         return ws
 
     def apply_companion(self) -> None:
+        vehicle_cfg: VehicleSetupConfig | None = None
+        if self.args.vehicle is not None:
+            vehicle_cfg = load_vehicle_setup_config(self.env, self.args.vehicle, self.args.repo_dir)
+
         self.apply_serial_prereqs(include_openocd=False, include_plugdev=False)
+        if vehicle_cfg is not None:
+            for group in vehicle_cfg.udev_groups:
+                if group != "dialout":
+                    self.ensure_group(group, require_exists=True)
+            if vehicle_cfg.udev_rules_bytes is not None:
+                changed = self.write_privileged_file(
+                    UDEV_SENSORS_DEST,
+                    vehicle_cfg.udev_rules_bytes,
+                    mode=0o644,
+                )
+                if changed:
+                    self._reload_udev()
+            else:
+                self.out(
+                    f"[ok] vehicle profile '{vehicle_cfg.name}' has no serial/usb sensors; "
+                    f"skipping {UDEV_SENSORS_DEST}"
+                )
+
         self.apply_ros2_repo()
-        self.ensure_apt_packages(COMPANION_ROS_PACKAGES)
+        pkgs: list[str] = list(COMPANION_ROS_PACKAGES)
+        if self.args.with_navigation:
+            for pkg in COMPANION_NAV_PACKAGES:
+                if pkg not in pkgs:
+                    pkgs.append(pkg)
+            if vehicle_cfg is not None:
+                for dep in vehicle_cfg.apt_deps:
+                    if dep not in pkgs:
+                        pkgs.append(dep)
+        self.ensure_apt_packages(pkgs)
 
         if not self.env.path_exists(ROSDEP_DEFAULT_LIST):
             self.run_action(["rosdep", "init"], privileged=True)
@@ -1043,8 +1279,38 @@ class SetupRunner:
         self.run_action(["rosdep", "update"])
 
         workspace = self._resolved_workspace()
-        if self.args.build_bridge:
+        src_dir = workspace / "src"
+        repo_dir: Path | None = None
+        has_imported_sources = False
+
+        if self.args.with_navigation:
             repo_dir = find_repo_dir(self.env, self.args.repo_dir, Path("bridge/vehkernel_bridge/package.xml"))
+            if repo_dir is None:
+                if self.args.build_bridge:
+                    raise SetupError(
+                        "Cannot find bridge/vehkernel_bridge/package.xml for --build-bridge. "
+                        "Run from a Vehkernel checkout or pass --repo-dir <path>."
+                    )
+                self.out("[skip] Vehkernel checkout not found; skipping bridge/vehkernel.repos import")
+            else:
+                repos_file = repo_dir / "bridge" / "vehkernel.repos"
+                repos_bytes = self.env.read_bytes(repos_file)
+                if repos_bytes is not None:
+                    if self.dry_run:
+                        self.out(f"[dry-run] mkdir -p {src_dir}")
+                    else:
+                        self.env.mkdir(src_dir)
+                    self.run_action(
+                        ["vcs", "import", "--skip-existing", str(src_dir)],
+                        input_data=repos_bytes,
+                    )
+                    has_imported_sources = True
+                else:
+                    self.out(f"[skip] {repos_file} not found; skipping vcs import")
+
+        if self.args.build_bridge:
+            if repo_dir is None:
+                repo_dir = find_repo_dir(self.env, self.args.repo_dir, Path("bridge/vehkernel_bridge/package.xml"))
             if repo_dir is None:
                 raise SetupError(
                     "Cannot find bridge/vehkernel_bridge/package.xml for --build-bridge. "
@@ -1056,12 +1322,16 @@ class SetupRunner:
             else:
                 self.env.mkdir(workspace)
 
+            from_paths: list[str] = [str(bridge_dir)]
+            if self.args.with_navigation and (has_imported_sources or self.env.is_dir(src_dir)):
+                from_paths.append(str(src_dir))
+
             self.run_action(
                 [
                     "rosdep",
                     "install",
                     "--from-paths",
-                    str(bridge_dir),
+                    *from_paths,
                     "--ignore-src",
                     "--rosdistro",
                     ROS_DISTRO,
@@ -1070,10 +1340,17 @@ class SetupRunner:
                 cwd=workspace,
                 env_overrides=self._apt_env(),
             )
-            colcon_script = (
-                f"set -e; source {shlex.quote(str(ROS_SETUP_BASH))} && "
-                f"colcon build --base-paths {shlex.quote(str(bridge_dir))} --packages-up-to vehkernel_bridge"
-            )
+            if self.args.with_navigation:
+                quoted_paths = " ".join(shlex.quote(p) for p in from_paths)
+                colcon_script = (
+                    f"set -e; source {shlex.quote(str(ROS_SETUP_BASH))} && "
+                    f"colcon build --base-paths {quoted_paths}"
+                )
+            else:
+                colcon_script = (
+                    f"set -e; source {shlex.quote(str(ROS_SETUP_BASH))} && "
+                    f"colcon build --base-paths {shlex.quote(str(bridge_dir))} --packages-up-to vehkernel_bridge"
+                )
             self.run_action(["bash", "-c", colcon_script], cwd=workspace)
 
         if self.args.install_bridge_service:
@@ -1120,17 +1397,64 @@ class SetupRunner:
                 self.out("[skip] systemd is not running; skipping systemctl enable and loginctl enable-linger")
 
     def check_companion(self) -> None:
+        vehicle_cfg: VehicleSetupConfig | None = None
+        if self.args.vehicle is not None:
+            vehicle_cfg = load_vehicle_setup_config(self.env, self.args.vehicle, self.args.repo_dir)
+
         self.check_serial_prereqs(include_openocd=False, include_plugdev=False, role_hint="companion")
+        if vehicle_cfg is not None:
+            for group in vehicle_cfg.udev_groups:
+                if group != "dialout":
+                    self._check_group(group, optional_if_missing=True)
+            if vehicle_cfg.udev_rules_bytes is None:
+                self.add_check(
+                    "udev:99-vehkernel-sensors.rules",
+                    "PASS",
+                    f"vehicle profile '{vehicle_cfg.name}' has no serial/usb sensors; sensor udev rules not required",
+                )
+            else:
+                installed_sensor_udev = self.env.read_bytes(UDEV_SENSORS_DEST)
+                remediation = f"tools/setup/vk_setup.py --role companion --vehicle {self.args.vehicle}"
+                if installed_sensor_udev is None:
+                    self.add_check(
+                        "udev:99-vehkernel-sensors.rules",
+                        "FAIL",
+                        f"{UDEV_SENSORS_DEST} is not installed",
+                        remediation=remediation,
+                    )
+                elif installed_sensor_udev != vehicle_cfg.udev_rules_bytes:
+                    self.add_check(
+                        "udev:99-vehkernel-sensors.rules",
+                        "FAIL",
+                        f"{UDEV_SENSORS_DEST} differs from generated rules for '{vehicle_cfg.name}'",
+                        remediation=remediation,
+                    )
+                else:
+                    self.add_check(
+                        "udev:99-vehkernel-sensors.rules",
+                        "PASS",
+                        f"{UDEV_SENSORS_DEST} is installed and up to date for '{vehicle_cfg.name}'",
+                    )
+
         self.check_ros2_repo("companion")
 
         for pkg in COMPANION_ROS_PACKAGES:
             self._check_apt_package(pkg, "companion")
 
-        required_tools = (
+        if self.args.with_navigation:
+            for pkg in COMPANION_NAV_PACKAGES:
+                self._check_apt_package(pkg, "companion --with-navigation")
+            if vehicle_cfg is not None:
+                for dep in vehicle_cfg.apt_deps:
+                    self._check_apt_package(dep, f"companion --with-navigation --vehicle {self.args.vehicle}")
+
+        required_tools: list[tuple[str, str]] = [
             ("g++", "build-essential"),
             ("colcon", "python3-colcon-common-extensions"),
             ("rosdep", "python3-rosdep"),
-        )
+        ]
+        if self.args.with_navigation:
+            required_tools.append(("vcs", "python3-vcstool"))
         for tool, pkg_hint in required_tools:
             found = self.env.which(tool)
             if found is not None:
@@ -1166,6 +1490,26 @@ class SetupRunner:
                     "FAIL",
                     f"Bridge workspace not built ({ws_setup} missing)",
                     remediation=f"tools/setup/vk_setup.py --role companion --workspace {workspace} --build-bridge",
+                )
+
+        if self.args.with_navigation:
+            bringup_install = workspace / "install" / "vehkernel_bringup"
+            ws_setup = workspace / "install" / "setup.bash"
+            if self.env.path_exists(ws_setup) and self.env.is_dir(bringup_install):
+                self.add_check(
+                    "companion:navigation-build",
+                    "PASS",
+                    f"Navigation workspace built ({bringup_install})",
+                )
+            else:
+                self.add_check(
+                    "companion:navigation-build",
+                    "FAIL",
+                    f"Navigation workspace not built ({bringup_install} missing)",
+                    remediation=(
+                        f"tools/setup/vk_setup.py --role companion --workspace {workspace} "
+                        "--with-navigation --build-bridge"
+                    ),
                 )
 
         unit_dest = self.env.home / ".config" / "systemd" / "user" / "vehkernel-bridge.service"
@@ -1475,6 +1819,20 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=0,
         help="ROS_DOMAIN_ID written to bridge.env when creating it (default: 0).",
+    )
+    comp_group.add_argument(
+        "--with-navigation",
+        action="store_true",
+        help=(
+            "Install Nav2/localization/vcstool packages, import bridge/vehkernel.repos, "
+            "and build navigation packages with --build-bridge."
+        ),
+    )
+    comp_group.add_argument(
+        "--vehicle",
+        default=None,
+        metavar="PROFILE",
+        help="Vehicle profile name or TOML path for sensor udev rules and sensor apt_deps.",
     )
 
     return parser

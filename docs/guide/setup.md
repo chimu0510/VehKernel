@@ -19,8 +19,8 @@ Pass `--role` once per role to configure or check; roles are composable (for exa
 |---|---|---|
 | `dev` | Development host | Docker (`docker.io` and `docker-buildx` if `docker` is absent; preserves an existing `docker-ce` install), `docker` group membership, pre-built `ghcr.io/chimu0510/vehkernel-dev:latest` image (or local `vehkernel-dev:latest` with `--build-local`), `~/.local/bin/vk` wrapper, `~/.local/bin` on `PATH`, and git submodule initialization |
 | `flash` | Development host or companion computer flashing hardware | `python3-serial`, `stm32flash`, `openocd`, `dialout` and `plugdev` group membership, `/etc/udev/rules.d/99-vehkernel.rules`, `ModemManager.service` disabled, and `brltty` removed |
-| `companion` | Ubuntu 24.04 companion computer running the ROS2 Bridge | Serial prerequisites (`python3-serial`, `stm32flash`, `dialout`, `99-vehkernel.rules`, `ModemManager`/`brltty` mitigation), ROS2 Jazzy apt repository, `build-essential`, `ros-jazzy-ros-base`, `python3-colcon-common-extensions`, `python3-rosdep`, `git`, `rosdep init`/`update`, optional Bridge build (`--build-bridge`), and optional user `systemd` service (`--install-bridge-service`) |
-| `desktop` | Ubuntu 24.04 machine running RViz2 and teleoperation | ROS2 Jazzy apt repository, `ros-jazzy-rviz2`, `ros-jazzy-rviz-imu-plugin`, `ros-jazzy-teleop-twist-keyboard`, plus `--check` verification of `ROS_DOMAIN_ID`, `ufw` DDS UDP ports, and NTP synchronization |
+| `companion` | Ubuntu 24.04 companion computer running the ROS2 Bridge | Serial prerequisites (`python3-serial`, `stm32flash`, `dialout`, `99-vehkernel.rules`, `ModemManager`/`brltty` mitigation), ROS2 Jazzy apt repository, `build-essential`, `ros-jazzy-ros-base`, `python3-colcon-common-extensions`, `python3-rosdep`, `git`, `rosdep init`/`update`, optional Bridge build (`--build-bridge`), optional navigation stack & source drivers (`--with-navigation`, `--vehicle <profile>`), and optional user `systemd` service (`--install-bridge-service`) |
+| `desktop` | Ubuntu 24.04 machine running RViz2 and teleoperation | ROS2 Jazzy apt repository, `ros-jazzy-rviz2`, `ros-jazzy-rviz-imu-plugin`, `ros-jazzy-nav2-rviz-plugins`, `ros-jazzy-teleop-twist-keyboard`, plus `--check` verification of `ROS_DOMAIN_ID`, `ufw` DDS UDP ports, and NTP synchronization |
 
 ## Quick start by machine
 
@@ -105,8 +105,10 @@ tools/setup/vk_setup.py --role desktop --check
 | `--device <path>` | `/dev/ttyACM0` | `VK_BRIDGE_DEVICE` written when creating `~/.config/vehkernel/bridge.env` |
 | `--baud <rate>` | `921600` | `VK_BRIDGE_BAUD` written when creating `~/.config/vehkernel/bridge.env` |
 | `--ros-domain-id <0..232>` | `0` | `ROS_DOMAIN_ID` written when creating `~/.config/vehkernel/bridge.env` |
+| `--with-navigation` | off | Install Nav2, `slam_toolbox`, `robot_state_publisher`, `nav2_map_server`, `nav2_amcl`, and `python3-vcstool`, import [`bridge/vehkernel.repos`](../../bridge/vehkernel.repos) into `--workspace/src`, and build `vehkernel_bringup` plus imported sensor drivers when `--build-bridge` is set ([Autonomous navigation](navigation.md)) |
+| `--vehicle <profile>` | none | Resolve a vehicle profile (`<name>` under `bridge/vehkernel_bringup/vehicles/` or a `.toml` path), install sensor `apt_deps` (when `--with-navigation` is set), and generate `/etc/udev/rules.d/99-vehkernel-sensors.rules` (skipped when the profile has zero serial/USB sensors, such as `sitl`) |
 
-Existing `~/.config/vehkernel/bridge.env` files are preserved on re-run so local edits are not overwritten.
+Existing `~/.config/vehkernel/bridge.env` files are preserved on re-run so local edits are not overwritten. `--vehicle` imports `tomllib` lazily and requires Python 3.11+ (standard on Ubuntu 24.04).
 
 ## Installed helper files
 
@@ -128,6 +130,8 @@ See [Building](building.md#development-environment) for build presets and VS Cod
 - Grants non-root access (`MODE="0660"`, `GROUP="plugdev"`, `TAG+="uaccess"`) and sets `ENV{ID_MM_DEVICE_IGNORE}="1"` for STMicroelectronics ST-Link V2, V2-1, and V3 probes (`0483`: `3748`, `374b`, `3752`, `374e`, `374f`, `3753`, `3754`) and their virtual COM ports.
 - Grants non-root access (`MODE="0660"`, `GROUP="dialout"`, `TAG+="uaccess"`) and sets `ENV{ID_MM_DEVICE_IGNORE}="1"` for WCH CH9102F USB serial adapters (`1a86:55d4`) so `ModemManager` does not toggle DTR/RTS on the C50C V1.1 download circuit.
 - Provides a commented `ENV{ID_PATH}` and `KERNELS` template to pin C50C V1.1's two CH9102F ports (`/dev/vehkernel-link` and `/dev/vehkernel-download`) by physical USB port, avoiding the `/dev/serial/by-id/` collision ([C50C V1.1 serial ports](../boards/c50c-v1_1.md#serial-ports)).
+
+When `--role companion --vehicle <profile>` is passed for a vehicle with `serial` or `usb` sensors, `vk_setup.py` separately generates `/etc/udev/rules.d/99-vehkernel-sensors.rules` (without disturbing `99-vehkernel.rules`), creating `/dev/vk-<name>` symlinks (`GROUP="dialout"`, `ID_MM_DEVICE_IGNORE="1"`) for serial sensors and `GROUP="plugdev"` permissions for USB sensors.
 
 To configure serial and ST-Link permissions manually instead of running `vk_setup.py --role flash` or `--role companion` (omit `plugdev` if no ST-Link probe is attached):
 
