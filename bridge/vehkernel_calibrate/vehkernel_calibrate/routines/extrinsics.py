@@ -201,7 +201,9 @@ class _ExtrinsicTelemetryCollector:
     def _on_cloud(self, msg: Any) -> None:
         if not self._cloud_active:
             return
-        self._cloud_buf.append(parse_pointcloud2_xyz(msg))
+        pts = parse_pointcloud2_xyz(msg)
+        if len(pts) >= 10:
+            self._cloud_buf.append(pts)
 
     def _on_scan(self, msg: Any) -> None:
         if not self._scan_active:

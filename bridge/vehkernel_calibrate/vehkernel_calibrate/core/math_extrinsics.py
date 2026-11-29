@@ -303,10 +303,12 @@ def _ransac_floor_plane(
         nx, ny, nz = cross[0] / norm, cross[1] / norm, cross[2] / norm
         if nz < 0.0:
             nx, ny, nz = -nx, -ny, -nz
-        # Reject nearly vertical planes (walls) early.
-        if nz < 0.5:
+        # Reject steep walls/furniture early and require a floor plane below the camera (d > 0).
+        if nz < 0.80:
             continue
         d = -(nx * p0[0] + ny * p0[1] + nz * p0[2])
+        if d <= 0.02:
+            continue
 
         inliers: list[int] = []
         for idx, pt in enumerate(link_points):
@@ -548,47 +550,83 @@ def match_2d_translation(
     scan_after: Sequence[Point2D],
     *,
     max_shift_m: float = 1.2,
-    coarse_step_m: float = 0.05,
+    coarse_step_m: float = 0.08,
     fine_step_m: float = 0.015,
+    max_yaw_drift_deg: float = 8.0,
 ) -> tuple[Point2D, float]:
     """Coarse-to-fine 2D translation scan match returning ((dx_scan, dy_scan), confidence).
 
     (dx_scan, dy_scan) is the apparent environment shift in scan_after relative to scan_before:
-    scan_before ~= scan_after - (dx_scan, dy_scan), i.e. R(0)*scan_after - (dx, dy) aligns with scan_before.
+    scan_before ~= R(dtheta)*scan_after - (dx_scan, dy_scan). Allows small heading drift
+    (|dtheta| <= max_yaw_drift_deg) during manual straight-line driving so real differential
+    rovers do not lose scan overlap at wall distances.
     """
     if len(scan_before) < 10 or len(scan_after) < 10:
         raise CalibrationMathError("insufficient_scan_points", "Need at least 10 valid 2D scan points")
 
-    ref_cells = _build_occupancy_lookup(scan_before, resolution_m=coarse_step_m)
+    coarse_res = max(0.08, coarse_step_m * 1.1)
+    ref_cells = _build_occupancy_lookup(scan_before, resolution_m=coarse_res)
     n_steps = int(round(max_shift_m / coarse_step_m))
+    coarse_stride = max(1, len(scan_after) // 180)
+    coarse_pts = scan_after[::coarse_stride]
+
+    yaw_steps_deg = (0.0,)
+    if max_yaw_drift_deg > 0.0:
+        step_deg = 2.0
+        half_k = max(1, int(round(max_yaw_drift_deg / step_deg)))
+        yaw_steps_deg = tuple(k * step_deg for k in range(-half_k, half_k + 1))
+
     best_t = (0.0, 0.0)
+    best_yaw_rad = 0.0
     best_score = -1.0
-    for ix in range(-n_steps, n_steps + 1):
-        tx = ix * coarse_step_m
-        for iy in range(-n_steps, n_steps + 1):
-            ty = iy * coarse_step_m
-            score = _score_scan_transform(ref_cells, scan_after, -tx, -ty, 0.0, coarse_step_m)
-            if score > best_score:
-                best_score = score
-                best_t = (tx, ty)
+    for yaw_deg in yaw_steps_deg:
+        yaw_rad = math.radians(yaw_deg)
+        c = math.cos(yaw_rad)
+        s = math.sin(yaw_rad)
+        rot_pts = [(c * px - s * py, s * px + c * py) for px, py in coarse_pts]
+        for ix in range(-n_steps, n_steps + 1):
+            tx = ix * coarse_step_m
+            for iy in range(-n_steps, n_steps + 1):
+                ty = iy * coarse_step_m
+                score = _score_scan_transform(ref_cells, rot_pts, -tx, -ty, 0.0, coarse_res)
+                if score > best_score:
+                    best_score = score
+                    best_t = (tx, ty)
+                    best_yaw_rad = yaw_rad
 
-    # Fine search around best_t
-    fine_ref = _build_occupancy_lookup(scan_before, resolution_m=fine_step_m * 1.5)
-    fine_steps = 4
-    refined_t = best_t
+    # Fine search around (best_t, best_yaw_rad) with 2.5 cm occupancy grid + tie centroid for sub-cm accuracy.
+    fine_res = max(0.0225, fine_step_m * 1.5)
+    fine_ref = _build_occupancy_lookup(scan_before, resolution_m=fine_res)
+    fine_steps = max(4, int(math.ceil(coarse_step_m / fine_step_m)))
+    fine_yaws = (best_yaw_rad,)
+    if max_yaw_drift_deg > 0.0:
+        fine_yaws = tuple(best_yaw_rad + math.radians(k * 0.5) for k in range(-4, 5))
+
     refined_score = -1.0
-    for ix in range(-fine_steps, fine_steps + 1):
-        tx = best_t[0] + ix * fine_step_m
-        for iy in range(-fine_steps, fine_steps + 1):
-            ty = best_t[1] + iy * fine_step_m
-            score = _score_scan_transform(
-                fine_ref, scan_after, -tx, -ty, 0.0, fine_step_m * 1.5
-            )
-            if score > refined_score:
-                refined_score = score
-                refined_t = (tx, ty)
+    best_candidates: list[tuple[float, float, float]] = []
+    for yaw_rad in fine_yaws:
+        c = math.cos(yaw_rad)
+        s = math.sin(yaw_rad)
+        rot_pts = [(c * px - s * py, s * px + c * py) for px, py in scan_after]
+        for ix in range(-fine_steps, fine_steps + 1):
+            tx = best_t[0] + ix * fine_step_m
+            for iy in range(-fine_steps, fine_steps + 1):
+                ty = best_t[1] + iy * fine_step_m
+                score = _score_scan_transform(fine_ref, rot_pts, -tx, -ty, 0.0, fine_res)
+                if score > refined_score + 1e-9:
+                    refined_score = score
+                    best_candidates = [(tx, ty, yaw_rad)]
+                elif abs(score - refined_score) <= 1e-9:
+                    best_candidates.append((tx, ty, yaw_rad))
 
-    return refined_t, refined_score
+    mean_tx = sum(c[0] for c in best_candidates) / len(best_candidates)
+    mean_ty = sum(c[1] for c in best_candidates) / len(best_candidates)
+    mean_yaw = sum(c[2] for c in best_candidates) / len(best_candidates)
+    # Report overlap confidence at 4 cm tolerance to accommodate real 2D LiDAR ray spacing.
+    eval_res = 0.04
+    eval_ref = _build_occupancy_lookup(scan_before, resolution_m=eval_res)
+    eval_conf = _score_scan_transform(eval_ref, scan_after, -mean_tx, -mean_ty, mean_yaw, eval_res)
+    return (mean_tx, mean_ty), eval_conf
 
 
 def solve_lidar_orientation(
