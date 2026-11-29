@@ -359,3 +359,13 @@ def test_radio_rc_routine_runs_all_stages_and_commits() -> None:
     assert transport.params["RC3_REV"] == 0
     expected_fp = compute_all_mcu_fingerprints(transport.params)["CAL_RC_FP"]
     assert transport.params["CAL_RC_FP"] == expected_fp
+
+
+def test_extract_mag_field_converts_ros2_flu_tesla_to_frd_ut() -> None:
+    from vehkernel_calibrate.routines.mag_rc import _extract_mag_field
+
+    ros_msg = SimpleNamespace(
+        magnetic_field=SimpleNamespace(x=25.0e-6, y=-10.0e-6, z=-40.0e-6),
+    )
+    field = _extract_mag_field(ros_msg)
+    assert field == pytest.approx((25.0, 10.0, 40.0))

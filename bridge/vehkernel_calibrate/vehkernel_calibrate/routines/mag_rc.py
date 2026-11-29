@@ -51,12 +51,17 @@ from ..core.session import (
 
 
 def _extract_mag_field(msg: Any) -> Vector3 | None:
+    """Extracts magnetic field in MCU body FRD [uT] from vkmsg or ROS2 MagneticField.
+
+    vehkernel_bridge publishes sensor_msgs/MagneticField in body FLU in Tesla
+    (1 uT = 1e-6 T, y and z negated); convert back to body FRD in uT.
+    """
     if hasattr(msg, "field"):
         f = msg.field
         return (float(f[0]), float(f[1]), float(f[2]))
     if hasattr(msg, "magnetic_field"):
         mf = msg.magnetic_field
-        return (float(mf.x), float(mf.y), float(mf.z))
+        return (float(mf.x) * 1.0e6, -float(mf.y) * 1.0e6, -float(mf.z) * 1.0e6)
     return None
 
 

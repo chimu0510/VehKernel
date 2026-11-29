@@ -393,3 +393,19 @@ def test_imu_routines_host_inversion_and_commit() -> None:
     assert abs(float(transport.params["SENS_TRIM_PITCH"]) - new_tilt[1]) < 0.05
     assert abs(float(transport.params["SENS_TRIM_YAW"]) - new_tilt[2]) < 0.05
     assert int(transport.params["CAL_TRIM_FP"]) != 0
+
+
+def test_extract_imu_sample_converts_ros2_flu_to_frd() -> None:
+    from types import SimpleNamespace
+
+    from vehkernel_calibrate.routines.imu import _extract_imu_sample
+
+    ros_msg = SimpleNamespace(
+        linear_acceleration=SimpleNamespace(x=0.1, y=-0.2, z=9.80665),
+        angular_velocity=SimpleNamespace(x=0.01, y=-0.02, z=-0.03),
+    )
+    parsed = _extract_imu_sample(ros_msg)
+    assert parsed is not None
+    accel, gyro = parsed
+    assert accel == pytest.approx((0.1, 0.2, -9.80665))
+    assert gyro == pytest.approx((0.01, 0.02, 0.03))

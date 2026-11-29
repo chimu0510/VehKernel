@@ -44,7 +44,11 @@ _POSE_INSTRUCTIONS: dict[str, str] = {
 
 
 def _extract_imu_sample(msg: Any) -> tuple[Vector3, Vector3] | None:
-    """Extracts (accel, gyro) from either vkmsg imu_sample or sensor_msgs/Imu."""
+    """Extracts (accel, gyro) in MCU body FRD from vkmsg imu_sample or ROS2 sensor_msgs/Imu.
+
+    vehkernel_bridge publishes sensor_msgs/Imu in body FLU (frd_to_flu: y and z negated);
+    convert back to body FRD so host-side calibration matches MCU parameter axes.
+    """
     if hasattr(msg, "device_instance") and int(msg.device_instance) != 0:
         return None
     if hasattr(msg, "accel") and hasattr(msg, "gyro"):
@@ -54,7 +58,7 @@ def _extract_imu_sample(msg: Any) -> tuple[Vector3, Vector3] | None:
     if hasattr(msg, "linear_acceleration") and hasattr(msg, "angular_velocity"):
         a = msg.linear_acceleration
         g = msg.angular_velocity
-        return (float(a.x), float(a.y), float(a.z)), (float(g.x), float(g.y), float(g.z))
+        return (float(a.x), -float(a.y), -float(a.z)), (float(g.x), -float(g.y), -float(g.z))
     return None
 
 
