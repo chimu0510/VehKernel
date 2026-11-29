@@ -852,9 +852,12 @@ def _build_observation_layers(
     voxel_names: list[str] = []
 
     # base_link sits at z = 0 in odom/map, so the floor is at z = -base_height.
-    # Start the 3D voxel band 6 cm above the floor to catch low obstacles without marking the floor.
-    voxel_min_z = round(-base_height + 0.06, 3)
-    voxel_max_z = round(voxel_min_z + 0.96, 3)
+    # Start the 3D voxel band 10 cm above the floor (z_resolution = 0.05 m, mark_threshold = 1
+    # requires >= 2 occupied vertical voxels, i.e. obstacles reaching >= 15 cm above the floor)
+    # and cap depth marking at 2.0 m so suspension pitch or depth noise never marks the floor
+    # while low obstacles (~20 cm stools/boxes) are still reliably detected.
+    voxel_min_z = round(-base_height + 0.10, 3)
+    voxel_max_z = round(voxel_min_z + 0.80, 3)
 
     for sensor in sensors:
         if "obstacle" not in sensor.roles:
@@ -883,8 +886,8 @@ def _build_observation_layers(
                 "marking": True,
                 "min_obstacle_height": voxel_min_z,
                 "max_obstacle_height": voxel_max_z,
-                "obstacle_max_range": 3.0,
-                "raytrace_max_range": 3.5,
+                "obstacle_max_range": 2.0,
+                "raytrace_max_range": 2.5,
                 "qos_profile": "sensor_data",
                 "reliability": "best_effort",
             }
