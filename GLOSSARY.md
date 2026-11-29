@@ -383,8 +383,15 @@ The directed acyclic graph (DAG) of calibration steps (`L0` through `L3`) manage
 _Avoid_: calibration wizard order
 
 **Calibration Fingerprint**:
-A 31-bit non-zero FNV-1a hash stored per calibration step (`CAL_*_FP` on the MCU or in companion calibration metadata) capturing the step's calibrated parameters and its upstream dependency state, used for stale detection and `COM_ARM_CHECK` verification (ADR-0030).
+A 31-bit non-zero FNV-1a hash stored per calibration step (`CAL_*_FP` on the MCU or in companion calibration metadata) capturing the step's calibrated parameters and its upstream dependency state, used for stale detection; the MCU recomputes it from the parameters it holds, so `COM_ARM_CHECK` notices an input changed outside the wizard (ADR-0030).
 _Avoid_: calibration checksum, cal flag
+
+**Board Frame**:
+The frame a raw IMU or magnetometer sample is in after the board definition's mounting rotation and `SENS_BOARD_ROT`, where the `CAL_*` calibration is applied (ADR-0030).
+
+**Board Trim**:
+The small rotation `SENS_TRIM_{ROLL,PITCH,YAW}` from the board frame to the body frame, measured by `board_alignment`, for a mounting error smaller than `SENS_BOARD_ROT`'s whole rotations (ADR-0030).
+_Avoid_: level offset, board offset
 
 **Actuator Pulse**:
 A single-shot, bounded open-loop duty pulse (`actuator_pulse.msg`) executed on one actuator output in `TEST` mode under strict MCU duty, duration and emergency-stop limits, used to identify motor side, direction and encoder polarity before closed-loop wheel control is safe (ADR-0030).
