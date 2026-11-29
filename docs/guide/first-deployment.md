@@ -6,7 +6,7 @@ This guide walks end-to-end through bringing up a **C50C V1.1** board, an **Ubun
 flowchart LR
     s1["1. Provision\nvk_setup.py"] --> s2["2. Build\nc50c-v1_1 + bundle"]
     s2 --> s3["3. Initial Flash\nnew-board + backup"]
-    s3 --> s4["4. Configure & Calibrate\nWHL_*, accel_check, mag_cal"]
+    s3 --> s4["4. Guided Calibration\nvk_calibrate L0-L3"]
     s4 --> s5["5. Companion Service\nudev + bridge.env + systemd"]
     s5 --> s6["6. Zero-Sudo Updates\ndeploy.py update"]
     s6 --> s7["7. RViz2 & Drive\nsafe lifted test"]
@@ -97,51 +97,28 @@ tools/link/link_monitor.py --serial /dev/ttyACM0 \
 
 *(Omit `--msg-dir` and `--param-meta` when running from inside an unpacked Host Tools Bundle on the companion computer.)*
 
-## Stage 4: Configure vehicle geometry and sensor calibration
+## Stage 4: Configure vehicle geometry and guided calibration
 
-With the vehicle **disarmed** and drive power off, set your frame parameters and verify sensor alignment ([Driving the wheels](driving.md#vehicle-description), [Estimation](estimation.md)):
+Use the dependency-locked guided calibrator `vk_calibrate` ([Vehicle Calibration Guide](calibration.md)) to walk through L0 (board orientation and wheel geometry), L1 (gyro, 6-face accel, 3D mag, RC), L2 (board trim alignment and motor/encoder identification), and L3 (RGB-D and LiDAR extrinsics).
 
-1. **Set vehicle geometry and wheel mapping** (example for a 2-wheel differential chassis; adjust `FRAME_TYPE`, `WHL_RADIUS`, `WHL_TRACK`, and `WHL_*_OUT` for your vehicle):
-   ```bash
-   tools/link/link_monitor.py --serial /dev/ttyACM0 \
-       --msg-dir build/c50c-v1_1/generated/schema/python \
-       --param-meta build/c50c-v1_1/generated/params/params.json \
-       param set FRAME_TYPE DIFF_2WD
-   # Repeat param set for WHL_RADIUS, WHL_TRACK, WHL_LEFT_OUT, WHL_RIGHT_OUT
-   ```
-   Reboot so `reboot_required` geometry parameters take effect:
-   ```bash
-   tools/link/link_monitor.py --serial /dev/ttyACM0 \
-       --msg-dir build/c50c-v1_1/generated/schema/python reboot
-   ```
+- **Over the ROS2 Bridge (recommended once Stage 5 is running):**
+  ```bash
+  source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
+  ros2 run vehkernel_calibrate vk_calibrate --transport ros2 --vehicle wheeltec-4wd-diff
+  ```
+- **Directly over serial (bench MCU-only calibration before Stage 5, L0–L2):**
+  ```bash
+  vk_calibrate --transport direct --serial /dev/ttyACM0
+  ```
 
-2. **Prepare a git-ignored directory for ULog recordings** so stray `.ulg` files never pollute the repository root or fail `reuse_lint`:
-   ```bash
-   mkdir -p vendor
-   ```
+Follow the prompts in dependency order:
 
-3. **Verify board orientation (`SENS_BOARD_ROT`) with `accel_check.py`** ([Checking board orientation](estimation.md#checking-board-orientation-accel_checkpy)):
-   Record two 12 s stationary logs (one level, one tilted nose-down by at least 40°), then check:
-   ```bash
-   tools/link/link_monitor.py --serial /dev/ttyACM0 \
-       --msg-dir build/c50c-v1_1/generated/schema/python \
-       record vendor/level.ulg --profile estimator_replay --duration 12
-   tools/link/link_monitor.py --serial /dev/ttyACM0 \
-       --msg-dir build/c50c-v1_1/generated/schema/python \
-       record vendor/nose_down.ulg --profile estimator_replay --duration 12
-   tools/log/accel_check.py vendor/level.ulg vendor/nose_down.ulg
-   ```
-   If `accel_check.py` recommends a different `SENS_BOARD_ROT`, apply it and `reboot` before continuing.
+1. **L0 (`board_orientation`, `frame_geometry`)**: set `SENS_BOARD_ROT`, `FRAME_TYPE`, `WHL_RADIUS`, and `WHL_TRACK` (for `wheeltec-4wd-diff` / `four_wheel_diff_bs` with `MD60N_18` motors: `FRAME_TYPE = 0`, `WHL_RADIUS = 0.1075` m, `WHL_TRACK = 0.573` m, `MOT1_CPR = MOT2_CPR = 36000`). Reset or power-cycle the MCU so `reboot_required` geometry parameters take effect.
+2. **L1 (`gyro_bias`, `accel_6face`, `mag_3d`, `radio_rc`)**: calibrate stationary gyro bias, 6-face accelerometer offset/scale, 3D magnetometer ellipsoid, and RC stick bounds.
+3. **L2 (`board_alignment`, `motor_id`)**: measure fine board-to-body trim (`SENS_TRIM_*`), then run `motor_id` in Floor Auto-ID or Bench mode to bind wheel sides, motor polarity (`MOTn_REV`), hardware encoder channel (`MOTn_ENC_CH`), and encoder polarity (`MOTn_ENC_REV`).
+4. **L3 (`rgbd_tilt_height`, `lidar_orientation`, `rgbd_yaw`)**: with `sensors.launch.py` or `navigation.launch.py` running on the companion computer, calibrate camera tilt/height and LiDAR/camera yaw into `~/.config/vehkernel/vehicles/<vehicle>.toml`, then restart `navigation.launch.py` so `/tf_static` picks up the new extrinsics.
 
-4. **Calibrate the magnetometer with `mag_cal.py`** (if using heading fusion or inspecting magnetic heading; [Magnetometer calibration](estimation.md#magnetometer-calibration)):
-   Record with `estimator_replay`, keep still for 1.5 s, rotate slowly in place for at least two full revolutions (720°), stop for 1 s, press `Ctrl-C`, and fit + apply:
-   ```bash
-   tools/link/link_monitor.py --serial /dev/ttyACM0 \
-       --msg-dir build/c50c-v1_1/generated/schema/python \
-       record vendor/mag_cal.ulg --profile estimator_replay
-   tools/log/mag_cal.py vendor/mag_cal.ulg --apply --serial /dev/ttyACM0 \
-       --msg-dir build/c50c-v1_1/generated/schema/python
-   ```
+*(Offline bench tools `tools/log/accel_check.py` and `tools/log/mag_cal.py` remain available for inspecting ULog recordings under a git-ignored directory such as `vendor/`; see [Estimation](estimation.md).)*
 
 ## Stage 5: Enable the Companion ROS2 Bridge service
 

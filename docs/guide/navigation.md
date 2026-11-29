@@ -154,6 +154,17 @@ See [Configuration and code generation](configuration-and-codegen.md) for the br
 
 ## Hardware notes (Raspberry Pi 5)
 
+- **Disable Wi-Fi power save for smooth remote RViz2**: Ubuntu on Raspberry Pi 5 enables Wi-Fi power save (`Power save: on`) by default, which buffers ROS2 UDP traffic in sleep intervals and causes 0.5–1.5 s latency spikes and "freeze then teleport" jumps in desktop RViz2 even when `ping` is low and on-board `/odom` is steady at 50 Hz. Disable it immediately and persist via NetworkManager:
+  ```bash
+  sudo iw dev wlan0 set power_save off
+  sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf << 'EOF'
+  [connection]
+  wifi.powersave = 2
+  EOF
+  sudo systemctl restart NetworkManager
+  ```
+- **Remote RViz2 over Wi-Fi**: uncheck **Front Depth Cloud** (`/front_camera/points`) in RViz2 when monitoring over Wi-Fi (each 320×240 `PointCloud2` frame is ~1.2 MB and fragments heavily over UDP; unchecking it in RViz2 does not affect on-board `voxel_layer` obstacle avoidance). If FastDDS multicast still drops frames on a congested Wi-Fi network, install `ros-jazzy-rmw-cyclonedds-cpp` and set `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` on both machines ([Troubleshooting](troubleshooting.md#rviz2-stutters-freezes-and-teleports-over-wi-fi)).
+- **User vehicle profile location**: pass the bare profile name (`vehicle:=wheeltec-4wd-diff`) so `vehkernel_bringup` automatically resolves `~/.config/vehkernel/vehicles/wheeltec-4wd-diff.toml`—the same file updated by `vk_calibrate` L3 extrinsics ([Vehicle Calibration Guide](calibration.md#practical-bring-up-notes)).
 - **USB power budget**: running the LSLiDAR N10P, Orbbec Astra S, and C50C V1.1 concurrently exceeds the unassisted per-port USB current budget on a Raspberry Pi 5. Use a powered USB hub or set `usb_max_current_enable=1` in `/boot/firmware/config.txt` (with an official 27 W USB-PD supply) if you see USB `over-current change` kernel messages ([Troubleshooting](troubleshooting.md#usb-over-current-change-on-raspberry-pi-5-with-lidar-and-depth-camera)).
 - **Headless SSH USB permissions**: `99-vehkernel-sensors.rules` grants `GROUP="plugdev"` and `MODE="0660"` for USB sensors such as the Orbbec Astra S (`2bc5:0402`), because `TAG+="uaccess"` alone only applies to active local desktop seats and does not grant access over headless SSH sessions.
 - **LSLiDAR N10P baud rate**: `lslidar-n10p.toml` configures `lidar_name = "N10_P"`, which runs at `460800` baud over `/dev/vk-front_lidar`.

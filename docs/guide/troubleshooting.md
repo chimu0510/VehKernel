@@ -183,3 +183,20 @@ tools/setup/vk_setup.py --role <dev|flash|companion|desktop> --check
 - **Fix:**
   - Connect the LiDAR and depth camera through a **powered USB hub** ([Autonomous navigation](navigation.md#hardware-notes-raspberry-pi-5)), or
   - If powered from an official 27 W USB-PD supply, add `usb_max_current_enable=1` to `/boot/firmware/config.txt` and reboot.
+
+### RViz2 stutters, freezes, and teleports over Wi-Fi
+
+- **Cause:** Even when on-board `/odom` runs smoothly at 50 Hz and CPU has ample headroom, Wi-Fi power-save mode on the companion computer (`iw dev wlan0 get power_save` reports `Power save: on`) buffers UDP packets and delivers them in bursts with 0.5–1.5 s latency spikes. Subscribing to full `PointCloud2` (`/front_camera/points`, ~1.2 MB/frame) over Wi-Fi compounds the issue through UDP IP fragmentation, and `slam_toolbox` only republishes `/map` every `map_update_interval` (default 2.0 s).
+- **Fix:**
+  1. Disable Wi-Fi power save on the companion computer (`sudo iw dev wlan0 set power_save off`) and persist `wifi.powersave = 2` in `/etc/NetworkManager/conf.d/wifi-powersave-off.conf` ([Hardware notes](navigation.md#hardware-notes-raspberry-pi-5)).
+  2. In desktop RViz2, uncheck **Front Depth Cloud** when monitoring over Wi-Fi (on-board Nav2 `voxel_layer` obstacle avoidance still runs locally).
+  3. If desktop `/odom` still drops below the on-board 50 Hz rate on a noisy Wi-Fi link, switch both machines to CycloneDDS (`sudo apt install ros-jazzy-rmw-cyclonedds-cpp`, `export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`).
+
+### SLAM map warps rectangular rooms or robot heading looks tilted against walls
+
+- **Cause:** Two common calibration mismatches cause `slam_toolbox` scan matching to fight wheel odometry:
+  1. **Wheel geometry or CPR mismatch**: default MCU values (`WHL_RADIUS = 0.05` m, `WHL_TRACK = 0.20` m) disagree with the physical chassis (for example `wheeltec-4wd-diff` / `four_wheel_diff_bs` needs `WHL_RADIUS = 0.1075` m, `WHL_TRACK = 0.573` m, and `MOTn_CPR = 36000` for `MD60N_18` or `94000` for `MD60N_47`), causing `/odom` distance and turning rate to fight LiDAR scan matching and bend straight walls.
+  2. **Uncalibrated LiDAR mount yaw or stale profile path**: a 2–3° physical yaw twist on the LiDAR makes walls appear tilted relative to `base_link` and introduces crabbing corrections when driving straight.
+- **Fix:**
+  1. Verify wheel odometry scale by driving 1.0 m in a straight line and confirming `/odom` displacement matches ~1.0 m. Update `WHL_RADIUS`, `WHL_TRACK`, and `MOTn_CPR` if needed, wait for Flash save, and **reboot the MCU**.
+  2. Run `vk_calibrate` L3 (`lidar_orientation`) with `sensors.launch.py` or `navigation.launch.py` running, confirm `~/.config/vehkernel/vehicles/<vehicle>.toml` has the updated `pose`, and restart `navigation.launch.py` using the bare profile name (`vehicle:=<vehicle>`) ([Vehicle Calibration Guide](calibration.md#practical-bring-up-notes)).

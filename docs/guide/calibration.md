@@ -57,10 +57,11 @@ The commander recomputes all six MCU fingerprints at boot and on every `paramete
 
 ## CLI Usage Examples
 
-Connect via `vehkernel_bridge` (companion/ROS2 mode, default when Bridge owns the serial Link):
+Connect via `vehkernel_bridge` (companion/ROS2 mode, default when the Bridge owns the serial Link):
 
 ```bash
-vk_calibrate --transport ros2
+source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
+ros2 run vehkernel_calibrate vk_calibrate --transport ros2 --vehicle wheeltec-4wd-diff
 ```
 
 Connect directly over `vklink` (bench MCU-only calibration without ROS2):
@@ -72,11 +73,17 @@ vk_calibrate --transport direct --serial /dev/vk-mcu
 Show current DAG status and run a specific step non-interactively:
 
 ```bash
-vk_calibrate --status
-vk_calibrate --step gyro_bias
+ros2 run vehkernel_calibrate vk_calibrate --transport ros2 --vehicle wheeltec-4wd-diff --status
+ros2 run vehkernel_calibrate vk_calibrate --transport ros2 --vehicle wheeltec-4wd-diff --step gyro_bias
 ```
 
-After L3 extrinsic steps update `~/.config/vehkernel/vehicles/<vehicle>.toml`, `vehkernel_bringup` automatically loads that user profile on the next launch:
+## Practical Bring-Up Notes
+
+- **Reboot MCU after L0 geometry or orientation changes**: `SENS_BOARD_ROT`, `FRAME_TYPE`, `WHL_RADIUS`, and `WHL_TRACK` are marked `reboot_required`. After committing `board_orientation` or `frame_geometry`, wait for Flash persistence (`unsaved == 0`) and reset or power-cycle the MCU before running downstream steps or SLAM.
+  - Reference geometry for the shipped `wheeltec-4wd-diff` profile (`four_wheel_diff_bs`, `MD60N_18` 1:18 gearbox with 500-line GMR encoders): `FRAME_TYPE = 0` (`DIFF_2WD`), `WHL_RADIUS = 0.1075` m (0.215 m tire diameter), `WHL_TRACK = 0.573` m, `MOT1_CPR = MOT2_CPR = 36000` (`4 × 500 × 18`). Verify by driving 1.0 m in a straight line and confirming `/odom` displacement matches within a few centimetres.
+- **L3 extrinsics require live sensor topics**: before running `rgbd_tilt_height`, `lidar_orientation`, or `rgbd_yaw`, start `sensors.launch.py` (or `navigation.launch.py`) so `/<camera>/points` and `/<lidar>/scan` are actively publishing; otherwise the step exits with `telemetry_timeout`.
+- **Single user vehicle profile**: keep any machine-specific overrides (such as per-device `serial = "..."` or `port_path = "..."` for udev disambiguation) inside `~/.config/vehkernel/vehicles/<vehicle>.toml`, and always pass the bare profile name (`--vehicle wheeltec-4wd-diff` and `vehicle:=wheeltec-4wd-diff`) to both `vk_calibrate` and `navigation.launch.py`. Avoid maintaining a separate custom path (for example `~/.config/vehkernel/vehicle.toml`) unless it is a symlink to `~/.config/vehkernel/vehicles/<vehicle>.toml`, so L3 extrinsic updates are never written to a different file than the one navigation loads.
+- **Restart navigation after L3 commits**: `robot_state_publisher` publishes `/tf_static` once at startup from the vehicle profile. After committing L3 steps, restart `navigation.launch.py` so the updated sensor `xyz` and `rpy_deg` take effect:
 
 ```bash
 ros2 launch vehkernel_bringup navigation.launch.py vehicle:=wheeltec-4wd-diff
