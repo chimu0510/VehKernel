@@ -957,7 +957,6 @@ def generate_nav2_overlay(
                 "FollowPath": {
                     "desired_linear_vel": lim.max_vel_x,
                     "rotate_to_heading_angular_vel": lim.max_vel_theta,
-                    "max_angular_accel": lim.acc_lim_theta,
                 },
             }
         },
