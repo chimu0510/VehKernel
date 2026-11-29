@@ -33,6 +33,16 @@ sim::Icm20948& simulated_imu();
 // Sets the magnetic field configuration for the simulated IMU's motion source.
 void set_mag_config(const sim::MagConfig& config);
 
+// Sets the board-frame IMU errors and mounting tilt for the simulated IMU's motion source.
+void set_imu_config(const sim::ImuConfig& config);
+
+// Overrides the default simulated gyroscope bias [rad/s] in the board frame.
+void set_gyro_bias(const estimation::Vector3& bias);
+
+// Starts the UDP simulator-control server for `--motion still_poses`, binding
+// `address:port` (port 0 for any free port) and returning the bound port.
+bool start_sim_ctrl(const char* address, std::uint16_t port, std::uint16_t& bound_port);
+
 // SITL's display (ADR-0022): a simulated SSD1306, which is its own display bus.
 sim::Ssd1306& display();
 
@@ -80,6 +90,10 @@ void set_actuator_power(bool powered);
 // (spec 0006), available after init().
 inline constexpr std::size_t actuator_count = 4;
 std::span<const hal::MotorChannel> motor_channels();
+
+// Maps each MCU output channel index (0..actuator_count-1) to a physical
+// simulated motor/encoder index (0..actuator_count-1), for simulating swapped wiring.
+void set_output_mapping(const std::array<std::size_t, actuator_count>& mapping);
 
 // The simulated motor of an output, 1 to actuator_count.
 sim::Motor& motor(std::size_t output);

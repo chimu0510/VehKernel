@@ -2,10 +2,14 @@
 // SITL entry point: the firmware on the FreeRTOS POSIX port (ADR-0018).
 //
 // Usage: vehkernel-sitl [--duration <seconds>] [--link udp|pty] [--udp <address>:<port>]
-//                       [--motion vehicle|still|tilt|rotate|shake] [--slip <fraction>]
+//                       [--motion vehicle|still|still_poses|tilt|rotate|shake] [--slip <fraction>]
+//                       [--sim-ctrl-port <port>]
+//                       [--accel-offset <x>,<y>,<z>] [--accel-scale <x>,<y>,<z>]
+//                       [--gyro-offset <x>,<y>,<z>] [--board-tilt <roll>,<pitch>,<yaw>]
 //                       [--mag-offset <x>,<y>,<z>] [--mag-scale <x>,<y>,<z>] [--mag-off]
 //                       [--param-file <path>]
 //                       [--actuator-power-off] [--reversed-motor <output>]
+//                       [--reversed-encoder <outputs>] [--swapped-outputs <spec>]
 //                       [--display <path>] [--reset-cause <cause>[:<fault>]]
 //                       [--fault assert|fail]
 //
@@ -153,14 +157,21 @@ struct Options {
     std::string_view link = "udp";
     std::array<char, 64> udp_address{"127.0.0.1"};  // NUL-terminated
     std::uint16_t udp_port = 15600;
+    std::uint16_t sim_ctrl_port = 15601;
     std::optional<vk::sim::MotionProfile> motion;  // none: the ground vehicle
     float slip = 0.0F;
+    std::array<float, 3> accel_offset{0.0F, 0.0F, 0.0F};
+    std::array<float, 3> accel_scale{1.0F, 1.0F, 1.0F};
+    std::optional<std::array<float, 3>> gyro_offset;
+    std::array<float, 3> board_tilt{0.0F, 0.0F, 0.0F};
     std::array<float, 3> mag_offset{0.0F, 0.0F, 0.0F};
     std::array<float, 3> mag_scale{1.0F, 1.0F, 1.0F};
     bool mag_off = false;
     const char* param_file = nullptr;  // nullptr: blank Flash in memory
     bool actuator_power = true;
     std::array<bool, vk::platform::actuator_count> reversed_motors{};
+    std::array<bool, vk::platform::actuator_count> reversed_encoders{};
+    std::array<std::size_t, vk::platform::actuator_count> output_mapping{0, 1, 2, 3};
     const char* display_file = nullptr;  // nullptr: the display's image stays in memory
     vk::core::ResetReport reset{.cause = vk::core::ResetCause::PowerOn};
     vk::core::Fault fault = vk::core::Fault::None;  // --fault
@@ -244,6 +255,99 @@ bool parse_vector3(const char* argument, std::array<float, 3>& out)
     return true;
 }
 
+bool parse_output_index(std::string_view text, std::size_t& out)
+{
+    if (text.empty()) {
+        return false;
+    }
+    unsigned long value = 0;
+    for (const char ch : text) {
+        if (ch < '0' || ch > '9') {
+            return false;
+        }
+        value = value * 10 + static_cast<unsigned long>(ch - '0');
+        if (value > vk::platform::actuator_count) {
+            return false;
+        }
+    }
+    if (value < 1 || value > vk::platform::actuator_count) {
+        return false;
+    }
+    out = static_cast<std::size_t>(value - 1);
+    return true;
+}
+
+bool parse_reversed_encoders(std::string_view text, std::array<bool, vk::platform::actuator_count>& out)
+{
+    while (!text.empty()) {
+        const auto comma = text.find(',');
+        const std::string_view token = text.substr(0, comma);
+        std::size_t index = 0;
+        if (!parse_output_index(token, index)) {
+            return false;
+        }
+        out.at(index) = true;
+        if (comma == std::string_view::npos) {
+            return true;
+        }
+        text.remove_prefix(comma + 1);
+        if (text.empty()) {
+            return false;
+        }
+    }
+    return false;
+}
+
+bool parse_swapped_outputs(std::string_view text,
+                           std::array<std::size_t, vk::platform::actuator_count>& mapping)
+{
+    if (text.find(':') != std::string_view::npos) {
+        while (!text.empty()) {
+            const auto comma = text.find(',');
+            const std::string_view pair = text.substr(0, comma);
+            const auto colon = pair.find(':');
+            if (colon == std::string_view::npos) {
+                return false;
+            }
+            std::size_t a = 0;
+            std::size_t b = 0;
+            if (!parse_output_index(pair.substr(0, colon), a) || !parse_output_index(pair.substr(colon + 1), b) ||
+                a == b) {
+                return false;
+            }
+            std::swap(mapping.at(a), mapping.at(b));
+            if (comma == std::string_view::npos) {
+                return true;
+            }
+            text.remove_prefix(comma + 1);
+            if (text.empty()) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    std::array<std::size_t, vk::platform::actuator_count> parsed{};
+    std::array<bool, vk::platform::actuator_count> seen{};
+    for (std::size_t i = 0; i < vk::platform::actuator_count; ++i) {
+        const auto comma = text.find(',');
+        if ((i + 1 < vk::platform::actuator_count) != (comma != std::string_view::npos)) {
+            return false;
+        }
+        std::size_t target = 0;
+        if (!parse_output_index(text.substr(0, comma), target) || seen.at(target)) {
+            return false;
+        }
+        seen.at(target) = true;
+        parsed.at(i) = target;
+        if (comma != std::string_view::npos) {
+            text.remove_prefix(comma + 1);
+        }
+    }
+    mapping = parsed;
+    return true;
+}
+
 bool parse_options(std::span<char*> args, Options& options)
 {
     for (std::size_t i = 1; i < args.size(); ++i) {
@@ -287,6 +391,24 @@ bool parse_options(std::span<char*> args, Options& options)
             if (*end != '\0' || !(options.slip >= 0.0F && options.slip < 1.0F)) {
                 return false;
             }
+        } else if (arg == "--accel-offset") {
+            if (!parse_vector3(value, options.accel_offset)) {
+                return false;
+            }
+        } else if (arg == "--accel-scale") {
+            if (!parse_vector3(value, options.accel_scale)) {
+                return false;
+            }
+        } else if (arg == "--gyro-offset") {
+            std::array<float, 3> parsed{};
+            if (!parse_vector3(value, parsed)) {
+                return false;
+            }
+            options.gyro_offset = parsed;
+        } else if (arg == "--board-tilt") {
+            if (!parse_vector3(value, options.board_tilt)) {
+                return false;
+            }
         } else if (arg == "--mag-offset") {
             if (!parse_vector3(value, options.mag_offset)) {
                 return false;
@@ -299,6 +421,13 @@ bool parse_options(std::span<char*> args, Options& options)
             if (!parse_address(value, options)) {
                 return false;
             }
+        } else if (arg == "--sim-ctrl-port") {
+            char* end = nullptr;
+            const unsigned long port = std::strtoul(value, &end, 10);
+            if (*value == '\0' || *end != '\0' || port > 65535) {
+                return false;
+            }
+            options.sim_ctrl_port = static_cast<std::uint16_t>(port);
         } else if (arg == "--param-file") {
             options.param_file = value;
         } else if (arg == "--display") {
@@ -320,6 +449,14 @@ bool parse_options(std::span<char*> args, Options& options)
                 return false;
             }
             options.reversed_motors.at(output - 1) = true;
+        } else if (arg == "--reversed-encoder") {
+            if (!parse_reversed_encoders(value, options.reversed_encoders)) {
+                return false;
+            }
+        } else if (arg == "--swapped-outputs") {
+            if (!parse_swapped_outputs(value, options.output_mapping)) {
+                return false;
+            }
         } else {
             return false;
         }
@@ -625,10 +762,14 @@ int main(int argc, char** argv)
     Options options;
     if (!parse_options(std::span(argv, static_cast<std::size_t>(argc)), options)) {
         std::fputs("usage: vehkernel-sitl [--duration <seconds>] [--link udp|pty] [--udp <address>:<port>]\n"
-                   "                      [--motion vehicle|still|tilt|rotate|shake] [--slip <fraction>]\n"
+                   "                      [--motion vehicle|still|still_poses|tilt|rotate|shake] [--slip <fraction>]\n"
+                   "                      [--sim-ctrl-port <port>]\n"
+                   "                      [--accel-offset <x>,<y>,<z>] [--accel-scale <x>,<y>,<z>]\n"
+                   "                      [--gyro-offset <x>,<y>,<z>] [--board-tilt <roll>,<pitch>,<yaw>]\n"
                    "                      [--mag-offset <x>,<y>,<z>] [--mag-scale <x>,<y>,<z>] [--mag-off]\n"
                    "                      [--param-file <path>]\n"
                    "                      [--actuator-power-off] [--reversed-motor <output>]\n"
+                   "                      [--reversed-encoder <outputs>] [--swapped-outputs <spec>]\n"
                    "                      [--display <path>] [--reset-cause <cause>[:<fault>]]\n"
                    "                      [--fault assert|fail]\n",
                    stderr);
@@ -636,14 +777,23 @@ int main(int argc, char** argv)
     }
     vk::platform::init(options.motion.value_or(vk::sim::MotionProfile::Still));
     vk::platform::set_mag_config({.offset = options.mag_offset, .scale = options.mag_scale});
+    vk::platform::set_imu_config({.accel_offset = options.accel_offset,
+                                  .accel_scale = options.accel_scale,
+                                  .gyro_offset = options.gyro_offset.value_or(std::array<float, 3>{0.0F, 0.0F, 0.0F}),
+                                  .board_tilt_deg = options.board_tilt});
+    if (options.gyro_offset.has_value()) {
+        vk::platform::set_gyro_bias({});
+    }
     if (options.mag_off) {
         vk::platform::simulated_imu().set_mag_responding(false);
     }
     vk::platform::set_reset_report(options.reset);
     vk::platform::raise_fault_when_driven(options.fault);
     vk::platform::set_actuator_power(options.actuator_power);
+    vk::platform::set_output_mapping(options.output_mapping);
     for (std::size_t output = 1; output <= vk::platform::actuator_count; ++output) {
         vk::platform::motor(output).set_reversed(options.reversed_motors.at(output - 1));
+        vk::platform::motor(output).set_encoder_reversed(options.reversed_encoders.at(output - 1));
     }
 #ifdef CONFIG_PARAM_STORAGE_FLASH
     if (!start_parameters(options)) {
@@ -694,6 +844,14 @@ int main(int argc, char** argv)
         return 1;
     }
 #endif
+    if (options.motion == vk::sim::MotionProfile::StillPoses) {
+        std::uint16_t sim_ctrl_port = 0;
+        if (!vk::platform::start_sim_ctrl(options.udp_address.data(), options.sim_ctrl_port, sim_ctrl_port)) {
+            return 1;
+        }
+        std::printf("sim_ctrl transport=udp address=%s:%u\n", options.udp_address.data(), sim_ctrl_port);
+        std::fflush(stdout);
+    }
     if (options.duration_s > 0.0) {
         vk::platform::stop_after(static_cast<std::uint64_t>(options.duration_s * 1e6));
     }

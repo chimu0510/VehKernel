@@ -3,6 +3,8 @@
 // fake clock.
 #include <vk/estimation/models/wheel_kinematics.hpp>
 #include <vk/sim/ground_vehicle.hpp>
+#include <vk/sim/icm20948.hpp>
+#include <vk/sim/motor.hpp>
 
 #include <gtest/gtest.h>
 
@@ -120,6 +122,47 @@ TEST_F(GroundVehicleTest, AccelerationFollowsTheWheels)
     wheel_speeds = {10.0F, 10.0F, 0.0F, 0.0F};
     fake_now += step_us;
     EXPECT_NEAR(vehicle.state().acceleration.x, 100.0F, 1e-2F);
+}
+
+TEST_F(GroundVehicleTest, VehicleImuAppliesBoardFrameErrors)
+{
+    GroundVehicle vehicle(diff_2wd(), &now, &speed);
+    const vk::sim::ImuConfig imu_cfg{
+        .accel_offset = {0.25F, -0.15F, 0.35F},
+        .accel_scale = {1.05F, 0.95F, 1.02F},
+        .gyro_offset = {0.01F, -0.02F, 0.03F},
+        .board_tilt_deg = {0.0F, 0.0F, 0.0F},
+    };
+    vk::sim::VehicleImu vehicle_imu(vehicle, {}, {}, imu_cfg);
+    vk::sim::Icm20948 imu(&now);
+    vk::sim::Icm20948::OutputSource& src = vehicle_imu;
+    src.update(imu);
+    // VehicleImu updates Icm20948 without throwing; verify field_at returns NED->sensor field.
+    const auto maybe_field = src.field_at(fake_now);
+    ASSERT_TRUE(maybe_field.has_value());
+    const auto field = maybe_field.value_or(std::array<float, 3>{});
+    EXPECT_NEAR(field[0], 30.0F, 1e-4F);
+    EXPECT_NEAR(field[1], 0.0F, 1e-4F);
+    EXPECT_NEAR(field[2], -30.0F, 1e-4F);
+}
+
+TEST_F(GroundVehicleTest, MotorReversedEncoderInvertsCountOnly)
+{
+    vk::sim::Motor normal({}, &now);
+    vk::sim::Motor rev_enc({}, &now);
+    rev_enc.set_encoder_reversed(true);
+
+    normal.drive(0.5F);
+    rev_enc.drive(0.5F);
+    fake_now += 200'000;
+
+    EXPECT_GT(normal.speed(), 0.0F);
+    EXPECT_FLOAT_EQ(normal.speed(), rev_enc.speed());
+    const auto c_norm = static_cast<std::int16_t>(normal.count());
+    const auto c_rev = static_cast<std::int16_t>(rev_enc.count());
+    EXPECT_GT(c_norm, 0);
+    EXPECT_LT(c_rev, 0);
+    EXPECT_NEAR(c_norm, -c_rev, 1);
 }
 
 }  // namespace

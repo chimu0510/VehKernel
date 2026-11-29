@@ -107,6 +107,14 @@ if(CONFIG_DRIVER_ICM20948_MAG AND CONFIG_LINK_UDP)
       $<TARGET_FILE:vehkernel-sitl> --msg-dir ${VK_MSG_PYTHON_DIR})
 endif()
 
+# L3 SITL still_poses test (spec 0019): runtime pose commands over UDP and
+# injected accelerometer offset/scale and gyroscope offset.
+if(CONFIG_LINK_UDP)
+  add_test(NAME sitl_still_poses
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sitl/check_still_poses.py
+      $<TARGET_FILE:vehkernel-sitl> --msg-dir ${VK_MSG_PYTHON_DIR})
+endif()
+
 # L3 SITL parameter test (spec 0005): list, read, set and refusals through the
 # Link monitor's param command, and a gain changed while the estimator runs.
 if(CONFIG_ESTIMATOR_MAHONY AND CONFIG_LINK_UDP)

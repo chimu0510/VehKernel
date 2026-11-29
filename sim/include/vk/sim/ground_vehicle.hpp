@@ -74,8 +74,8 @@ private:
 class VehicleImu final : public Icm20948::OutputSource {
 public:
     VehicleImu(GroundVehicle& vehicle, const estimation::Vector3& gyro_bias,
-               const MagConfig& mag = {})
-        : vehicle_(vehicle), gyro_bias_(gyro_bias), mag_(mag)
+               const MagConfig& mag = {}, const ImuConfig& imu_config = {})
+        : vehicle_(vehicle), gyro_bias_(gyro_bias), mag_(mag), imu_config_(imu_config)
     {
     }
 
@@ -89,11 +89,14 @@ public:
     std::optional<std::array<float, 3>> field_at(std::uint64_t time_us) override;
 
     void set_mag_config(const MagConfig& mag) { mag_ = mag; }
+    void set_imu_config(const ImuConfig& imu_config) { imu_config_ = imu_config; }
+    void set_gyro_bias(const estimation::Vector3& gyro_bias) { gyro_bias_ = gyro_bias; }
 
 private:
     GroundVehicle& vehicle_;
     estimation::Vector3 gyro_bias_;
     MagConfig mag_{};
+    ImuConfig imu_config_{};
 };
 
 }  // namespace vk::sim

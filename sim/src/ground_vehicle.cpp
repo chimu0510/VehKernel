@@ -60,23 +60,15 @@ const GroundVehicle::State& GroundVehicle::state()
 void VehicleImu::update(Icm20948& imu)
 {
     const GroundVehicle::State& truth = vehicle_.state();
-    const Vector3 gyro = Vector3{0.0F, 0.0F, truth.twist.yaw_rate} + gyro_bias_;
+    const Vector3 gyro{0.0F, 0.0F, truth.twist.yaw_rate};
     const Vector3 accel = estimation::AccelerometerModel::predict(truth.attitude()) + truth.acceleration;
-    // Body (x forward, y right, z down) to sensor (x forward, y left, z up).
-    imu.set_gyro({gyro.x, -gyro.y, -gyro.z});
-    imu.set_accel({accel.x, -accel.y, -accel.z});
+    apply_imu_outputs(imu, accel, gyro, gyro_bias_, imu_config_);
 }
 
 std::optional<std::array<float, 3>> VehicleImu::field_at(std::uint64_t /*time_us*/)
 {
     const GroundVehicle::State& truth = vehicle_.state();
-    const Vector3 body_field = truth.attitude().inverse_rotate(mag_.earth_field);
-    const Vector3 distorted{
-        body_field.x * mag_.scale[0] + mag_.offset[0],
-        body_field.y * mag_.scale[1] + mag_.offset[1],
-        body_field.z * mag_.scale[2] + mag_.offset[2]
-    };
-    return std::array<float, 3>{distorted.x, -distorted.y, -distorted.z};
+    return distorted_mag_field(truth.attitude(), mag_, imu_config_);
 }
 
 }  // namespace vk::sim

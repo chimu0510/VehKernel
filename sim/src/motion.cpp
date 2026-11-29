@@ -43,10 +43,20 @@ std::span<const Segment> segments(MotionProfile profile)
     case MotionProfile::Rotate:
         return rotate;
     case MotionProfile::Still:
+    case MotionProfile::StillPoses:
     case MotionProfile::Shake:
         break;
     }
     return {};
+}
+
+Quaternion board_to_body_rotation(const ImuConfig& config)
+{
+    return Quaternion::from_euler({
+        .roll = config.board_tilt_deg[0] * deg,
+        .pitch = config.board_tilt_deg[1] * deg,
+        .yaw = config.board_tilt_deg[2] * deg,
+    });
 }
 
 // Shake: 0.5 s bursts every 1.5 s from 3 s to 10 s.
@@ -65,6 +75,9 @@ std::optional<MotionProfile> motion_profile(std::string_view name)
 {
     if (name == "still") {
         return MotionProfile::Still;
+    }
+    if (name == "still_poses") {
+        return MotionProfile::StillPoses;
     }
     if (name == "tilt") {
         return MotionProfile::Tilt;
@@ -99,26 +112,69 @@ MotionState motion_at(MotionProfile profile, std::uint64_t t_us)
     return state;
 }
 
+void apply_imu_outputs(Icm20948& imu, const estimation::Vector3& accel_body,
+                       const estimation::Vector3& gyro_body, const estimation::Vector3& gyro_bias,
+                       const ImuConfig& config)
+{
+    const Quaternion board_to_body = board_to_body_rotation(config);
+    const Vector3 accel_board = board_to_body.inverse_rotate(accel_body);
+    const Vector3 gyro_board = board_to_body.inverse_rotate(gyro_body);
+    const Vector3 accel_err{
+        accel_board.x * config.accel_scale[0] + config.accel_offset[0],
+        accel_board.y * config.accel_scale[1] + config.accel_offset[1],
+        accel_board.z * config.accel_scale[2] + config.accel_offset[2],
+    };
+    const Vector3 gyro_err = gyro_board + gyro_bias +
+                             Vector3{config.gyro_offset[0], config.gyro_offset[1], config.gyro_offset[2]};
+    // Board/body (x forward, y right, z down) to sensor (x forward, y left, z up).
+    imu.set_gyro({gyro_err.x, -gyro_err.y, -gyro_err.z});
+    imu.set_accel({accel_err.x, -accel_err.y, -accel_err.z});
+}
+
+std::array<float, 3> distorted_mag_field(const estimation::Quaternion& attitude, const MagConfig& mag,
+                                         const ImuConfig& imu_config)
+{
+    const Vector3 body_field = attitude.inverse_rotate(mag.earth_field);
+    const Vector3 board_field = board_to_body_rotation(imu_config).inverse_rotate(body_field);
+    const Vector3 distorted{
+        board_field.x * mag.scale[0] + mag.offset[0],
+        board_field.y * mag.scale[1] + mag.offset[1],
+        board_field.z * mag.scale[2] + mag.offset[2],
+    };
+    return std::array<float, 3>{distorted.x, -distorted.y, -distorted.z};
+}
+
+void MotionImu::set_still_pose(float roll_deg, float pitch_deg, float yaw_deg)
+{
+    const Quaternion pose = Quaternion::from_euler({
+        .roll = roll_deg * deg,
+        .pitch = pitch_deg * deg,
+        .yaw = yaw_deg * deg,
+    }).normalized();
+    const std::scoped_lock lock(pose_mutex_);
+    still_pose_ = pose;
+}
+
+MotionState MotionImu::state_at(std::uint64_t time_us) const
+{
+    if (profile_ == MotionProfile::StillPoses) {
+        const std::scoped_lock lock(pose_mutex_);
+        return {.attitude = still_pose_, .rate = {}, .linear_acceleration = {}};
+    }
+    return motion_at(profile_, time_us);
+}
+
 void MotionImu::update(Icm20948& imu)
 {
-    const MotionState truth = motion_at(profile_, clock_());
-    const Vector3 gyro = truth.rate + gyro_bias_;
+    const MotionState truth = state_at(clock_());
     const Vector3 accel = estimation::AccelerometerModel::predict(truth.attitude) + truth.linear_acceleration;
-    // Body (x forward, y right, z down) to sensor (x forward, y left, z up).
-    imu.set_gyro({gyro.x, -gyro.y, -gyro.z});
-    imu.set_accel({accel.x, -accel.y, -accel.z});
+    apply_imu_outputs(imu, accel, truth.rate, gyro_bias_, imu_config_);
 }
 
 std::optional<std::array<float, 3>> MotionImu::field_at(std::uint64_t time_us)
 {
-    const MotionState truth = motion_at(profile_, time_us);
-    const Vector3 body_field = truth.attitude.inverse_rotate(mag_.earth_field);
-    const Vector3 distorted{
-        body_field.x * mag_.scale[0] + mag_.offset[0],
-        body_field.y * mag_.scale[1] + mag_.offset[1],
-        body_field.z * mag_.scale[2] + mag_.offset[2]
-    };
-    return std::array<float, 3>{distorted.x, -distorted.y, -distorted.z};
+    const MotionState truth = state_at(time_us);
+    return distorted_mag_field(truth.attitude, mag_, imu_config_);
 }
 
 }  // namespace vk::sim

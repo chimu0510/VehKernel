@@ -14,6 +14,15 @@ vk ctest --preset test
 
 The SITL tests (`sitl_*`) start the SITL executable and check it from the development host with the scripts in `test/sitl/`; each guide names the tests that cover it ([SITL](sitl.md), [Link monitor](link-monitor.md), [Driving the wheels](driving.md), [Local display](local-display.md), [Logging](logging.md)). SITL tests run serially under `ctest -j`, since they judge timing on the shared host. CI builds every preset and runs the tests in the same image.
 
+### SITL calibration fault injection and still poses
+
+`vehkernel-sitl` supports injecting sensor errors, mounting tilts, wiring faults, and runtime poses for end-to-end calibration testing (spec 0019):
+
+- **IMU errors**: `--accel-offset <x,y,z>` (m/s²), `--accel-scale <x,y,z>`, and `--gyro-offset <x,y,z>` (rad/s) inject board-frame biases and scales in the simulated ICM-20948, matching `--mag-offset` and `--mag-scale`.
+- **Board tilt**: `--board-tilt <roll,pitch,yaw>` (degrees) adds a small mounting rotation between the board and body frames in the simulated IMU and magnetometer path.
+- **Motor and encoder wiring faults**: `--swapped-outputs <spec>` (e.g. `1:2` or `2,1,3,4`) swaps MCU output-to-motor wiring, and `--reversed-encoder <outputs>` (e.g. `1` or `1,2`) inverts encoder counts beside `--reversed-motor`.
+- **Runtime poses**: `--motion still_poses` holds a stationary attitude commanded at runtime over the simulator-control UDP port (`--sim-ctrl-port <port>`, default `15601`, `0` for a free port) using `test/sitl/still_poses.py`, so one SITL run can walk through six faces plus level and nose-down poses (`sitl_still_poses`).
+
 CI gives a failed test a second attempt (`--repeat until-pass:2`), since a stall of the shared runner can fail a check that judges timing. A local run does not, so a failure there counts at once. A test that passed only on its second attempt leaves CI green, so an intermittent bug can pass too: its first attempt stays in the job's log as `***Failed`, followed by the same test's `Passed`. Search the log for `***Failed` when a test is suspect.
 
 The license check, `reuse_lint`, covers every file in the working tree that git does not ignore, untracked ones included. A stray file such as a log written to the repository root fails it with `The following files have no licensing information`: move it out of the tree, or under `build/` or `vendor/`, which git ignores.

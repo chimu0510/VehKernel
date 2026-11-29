@@ -24,12 +24,20 @@
 #include <FreeRTOS.h>
 #include <task.h>
 
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 
 namespace vk::platform {
@@ -109,8 +117,9 @@ sim::I2cBus bus;
 sim::Icm20948 imu(&hal::SystemClock::now_us);
 sim::Ssd1306 oled;
 sim::MagConfig mag_config{};
-// A small gyroscope bias in the body frame.
-constexpr estimation::Vector3 gyro_bias{0.002F, 0.001F, -0.0005F};
+sim::ImuConfig imu_config{};
+// A small gyroscope bias in the body/board frame.
+estimation::Vector3 gyro_bias{0.002F, 0.001F, -0.0005F};
 core::StaticInstance<sim::MotionImu> motion;
 // The ground vehicle, once started; it then drives the IMU instead of motion.
 core::StaticInstance<sim::GroundVehicle> vehicle;
@@ -120,6 +129,8 @@ float wheel_speed(std::size_t index)
 {
     return motors.at(index)->speed();
 }
+
+void poll_sim_ctrl();
 
 // Publishes the truth of each IMU sample at the sample's own time.
 class GroundTruth final : public core::WorkItem {
@@ -131,13 +142,14 @@ public:
 protected:
     void run() override
     {
+        poll_sim_ctrl();
         msg::ImuSample sample{};
         while (imu_.copy(sample)) {
             if (vehicle.has_value()) {
                 publish_vehicle(sample.timestamp);
                 continue;
             }
-            const sim::MotionState truth = sim::motion_at(motion->profile(), sample.timestamp);
+            const sim::MotionState truth = motion->state_at(sample.timestamp);
             msg::VehicleAttitudeGroundtruth out{};
             out.timestamp = sample.timestamp;
             out.q = truth.attitude.array();
@@ -224,6 +236,69 @@ private:
 
 core::StaticInstance<SimGamepad> sim_gamepad;
 
+int sim_ctrl_socket = -1;
+
+bool parse_pose_command(std::string_view text, std::array<float, 3>& rpy_deg)
+{
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())) != 0) {
+        text.remove_prefix(1);
+    }
+    if (text.starts_with("pose")) {
+        text.remove_prefix(4);
+        if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) == 0) {
+            return false;
+        }
+    }
+    std::array<char, 128> buf{};
+    if (text.size() >= buf.size()) {
+        return false;
+    }
+    text.copy(buf.data(), text.size());
+    const char* cursor = buf.data();
+    for (std::size_t i = 0; i < 3; ++i) {
+        while (*cursor != '\0' && (std::isspace(static_cast<unsigned char>(*cursor)) != 0 || *cursor == ',')) {
+            ++cursor;
+        }
+        char* end = nullptr;
+        const float value = std::strtof(cursor, &end);
+        if (end == cursor || !std::isfinite(value)) {
+            return false;
+        }
+        rpy_deg.at(i) = value;
+        cursor = end;
+    }
+    while (*cursor != '\0' && std::isspace(static_cast<unsigned char>(*cursor)) != 0) {
+        ++cursor;
+    }
+    return *cursor == '\0';
+}
+
+void poll_sim_ctrl()
+{
+    if (sim_ctrl_socket < 0 || !motion.has_value()) {
+        return;
+    }
+    std::array<char, 128> buf{};
+    for (;;) {
+        sockaddr_in sender{};
+        socklen_t sender_size = sizeof(sender);
+        const ssize_t size = ::recvfrom(sim_ctrl_socket, buf.data(), buf.size() - 1, 0,
+                                        reinterpret_cast<sockaddr*>(&sender), &sender_size);
+        if (size <= 0) {
+            break;
+        }
+        std::array<float, 3> rpy_deg{};
+        const std::string_view cmd(buf.data(), static_cast<std::size_t>(size));
+        const bool ok = parse_pose_command(cmd, rpy_deg);
+        if (ok) {
+            motion->set_still_pose(rpy_deg[0], rpy_deg[1], rpy_deg[2]);
+        }
+        const std::string_view reply = ok ? "ok\n" : "err\n";
+        static_cast<void>(::sendto(sim_ctrl_socket, reply.data(), reply.size(), 0,
+                                   reinterpret_cast<const sockaddr*>(&sender), sender_size));
+    }
+}
+
 void stop_task(void* /*unused*/)
 {
     // Highest priority, so the run ends on time whatever else is busy. Ticks
@@ -272,7 +347,7 @@ void init(sim::MotionProfile profile)
     }
 
     // The scripted motion, with sensor noise and a small gyroscope bias.
-    motion.emplace(profile, gyro_bias, &hal::SystemClock::now_us, mag_config);
+    motion.emplace(profile, gyro_bias, &hal::SystemClock::now_us, mag_config, imu_config);
     imu.set_output_source(&*motion);
     imu.set_temperature(30.0F);
     imu.set_noise(0.05F, 0.005F);
@@ -299,6 +374,54 @@ void set_mag_config(const sim::MagConfig& config)
     if (vehicle_imu.has_value()) {
         vehicle_imu->set_mag_config(config);
     }
+}
+
+void set_imu_config(const sim::ImuConfig& config)
+{
+    imu_config = config;
+    if (motion.has_value()) {
+        motion->set_imu_config(config);
+    }
+    if (vehicle_imu.has_value()) {
+        vehicle_imu->set_imu_config(config);
+    }
+}
+
+void set_gyro_bias(const estimation::Vector3& bias)
+{
+    gyro_bias = bias;
+    if (motion.has_value()) {
+        motion->set_gyro_bias(bias);
+    }
+    if (vehicle_imu.has_value()) {
+        vehicle_imu->set_gyro_bias(bias);
+    }
+}
+
+bool start_sim_ctrl(const char* address, std::uint16_t port, std::uint16_t& bound_port)
+{
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_port = htons(port);
+    if (inet_pton(AF_INET, address, &local.sin_addr) != 1) {
+        std::fprintf(stderr, "sim_ctrl: '%s' is not an IPv4 address\n", address);
+        return false;
+    }
+    const int fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        std::fprintf(stderr, "sim_ctrl: cannot create a UDP socket: %s\n", std::strerror(errno));
+        return false;
+    }
+    if (::bind(fd, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0) {
+        std::fprintf(stderr, "sim_ctrl: cannot bind UDP %s:%u: %s\n", address, port, std::strerror(errno));
+        ::close(fd);
+        return false;
+    }
+    socklen_t local_size = sizeof(local);
+    static_cast<void>(getsockname(fd, reinterpret_cast<sockaddr*>(&local), &local_size));
+    bound_port = ntohs(local.sin_port);
+    sim_ctrl_socket = fd;
+    return true;
 }
 
 sim::Ssd1306& display()
@@ -338,7 +461,7 @@ void start_vehicle(const estimation::WheelKinematics& kinematics,
 {
     vehicle.emplace(sim::GroundVehicle::Config{.kinematics = kinematics, .outputs = outputs, .slip = slip},
                     &hal::SystemClock::now_us, &wheel_speed);
-    vehicle_imu.emplace(*vehicle, gyro_bias, mag_config);
+    vehicle_imu.emplace(*vehicle, gyro_bias, mag_config, imu_config);
     imu.set_output_source(&*vehicle_imu);
 }
 
@@ -422,6 +545,16 @@ std::uint32_t output_watchdog_trips()
 std::span<const hal::MotorChannel> motor_channels()
 {
     return channels;
+}
+
+void set_output_mapping(const std::array<std::size_t, actuator_count>& mapping)
+{
+    for (std::size_t i = 0; i < actuator_count; ++i) {
+        const std::size_t target = mapping.at(i);
+        channels.at(i) = {.pwm = &motor_outputs.at(target),
+                          .direction = &motor_outputs.at(target),
+                          .encoder = &motor_outputs.at(target)};
+    }
 }
 
 sim::Motor& motor(std::size_t output)

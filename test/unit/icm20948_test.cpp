@@ -12,6 +12,7 @@
 #include <vk/params/params.hpp>
 #include <vk/sim/i2c_bus.hpp>
 #include <vk/sim/icm20948.hpp>
+#include <vk/sim/motion.hpp>
 
 #include <gtest/gtest.h>
 
@@ -171,6 +172,7 @@ TEST_F(Icm20948Test, ConvertsToSiUnitsInTheBodyFrame)
     Icm20948 imu(vk::hal::I2cDevice(bus, 0x68), {.rate_hz = rate_hz}, queue);
     imu.start();
     vk::core::Subscription<vk::msg::ImuSample> sub(0);
+    run_for(250'000);  // allow probe + reset before sampling poses
     run_for(300'000);
     vk::msg::ImuSample sample{};
     ASSERT_GT(drain(sub, sample), 0);
@@ -228,6 +230,7 @@ TEST_F(Icm20948Test, CountsReadFailuresAndRecoversWhenTheDeviceReturns)
     Icm20948 imu(vk::hal::I2cDevice(bus, 0x68), {.rate_hz = rate_hz}, queue);
     imu.start();
     vk::core::Subscription<vk::msg::ImuSample> sub(0);
+    run_for(250'000);  // allow probe + reset before sampling poses
     run_for(300'000);
     ASSERT_EQ(imu.status().state, State::Running);
 
@@ -651,5 +654,87 @@ TEST_F(Icm20948Test, MagnetometerStatusShowsWhereTheSetupStops)
     EXPECT_EQ(status.fifo_count % 9, 0);
 }
 #endif
+
+TEST_F(Icm20948Test, MotionImuAppliesBoardFrameErrorsAndTilt)
+{
+    constexpr float g = 9.80665F;
+    constexpr float tilt_pitch_deg = 5.0F;
+    const float rad = tilt_pitch_deg * std::numbers::pi_v<float> / 180.0F;
+    const vk::sim::ImuConfig imu_cfg{
+        .accel_offset = {0.3F, -0.2F, 0.4F},
+        .accel_scale = {1.02F, 0.98F, 1.01F},
+        .gyro_offset = {0.05F, -0.03F, 0.02F},
+        .board_tilt_deg = {0.0F, tilt_pitch_deg, 0.0F},
+    };
+    const vk::sim::MagConfig mag_cfg{
+        .offset = {5.0F, -3.0F, 2.0F},
+        .scale = {1.1F, 0.9F, 1.0F},
+        .earth_field = {30.0F, 0.0F, 30.0F},
+    };
+    vk::sim::MotionImu source(vk::sim::MotionProfile::Still, {}, &fake_clock, mag_cfg, imu_cfg);
+    model.set_output_source(&source);
+
+    Icm20948 imu(vk::hal::I2cDevice(bus, 0x68), {.rate_hz = rate_hz}, queue);
+    imu.start();
+    vk::core::Subscription<vk::msg::ImuSample> sub(0);
+    run_for(250'000);  // allow probe + reset before sampling poses
+    run_for(300'000);
+    vk::msg::ImuSample sample{};
+    ASSERT_GT(drain(sub, sample), 0);
+
+    // Body at rest: (0, 0, -g). Board pitched +5 deg -> board sees (+g*sin, 0, -g*cos).
+    EXPECT_NEAR(sample.accel[0], (g * std::sin(rad)) * 1.02F + 0.3F, 2.0F * accel_lsb);
+    EXPECT_NEAR(sample.accel[1], -0.2F, 2.0F * accel_lsb);
+    EXPECT_NEAR(sample.accel[2], (-g * std::cos(rad)) * 1.01F + 0.4F, 2.0F * accel_lsb);
+    EXPECT_NEAR(sample.gyro[0], 0.05F, 2.0F * gyro_lsb);
+    EXPECT_NEAR(sample.gyro[1], -0.03F, 2.0F * gyro_lsb);
+    EXPECT_NEAR(sample.gyro[2], 0.02F, 2.0F * gyro_lsb);
+
+    const auto maybe_field = source.field_at(fake_now);
+    ASSERT_TRUE(maybe_field.has_value());
+    const auto field = maybe_field.value_or(std::array<float, 3>{});
+    // Board-frame field: R_y(5 deg)^T * (30, 0, 30) = (30*cos - 30*sin, 0, 30*sin + 30*cos),
+    // then scaled and offset, then y/z negated to sensor frame.
+    const float bx = 30.0F * std::cos(rad) - 30.0F * std::sin(rad);
+    const float bz = 30.0F * std::sin(rad) + 30.0F * std::cos(rad);
+    EXPECT_NEAR(field[0], bx * 1.1F + 5.0F, 1e-4F);
+    EXPECT_NEAR(field[1], -(-3.0F), 1e-4F);
+    EXPECT_NEAR(field[2], -(bz * 1.0F + 2.0F), 1e-4F);
+}
+
+TEST_F(Icm20948Test, MotionImuStillPosesTracksCommandedAttitudes)
+{
+    constexpr float g = 9.80665F;
+    vk::sim::MotionImu source(vk::sim::MotionProfile::StillPoses, {}, &fake_clock);
+    model.set_output_source(&source);
+
+    Icm20948 imu(vk::hal::I2cDevice(bus, 0x68), {.rate_hz = rate_hz}, queue);
+    imu.start();
+    vk::core::Subscription<vk::msg::ImuSample> sub(0);
+    run_for(250'000);  // allow probe + reset before sampling poses
+
+    struct PoseCase {
+        float roll;
+        float pitch;
+        float yaw;
+        std::array<float, 3> expected_accel;
+    };
+    const std::array<PoseCase, 4> cases{{
+        {.roll = 0.0F, .pitch = 0.0F, .yaw = 0.0F, .expected_accel = {0.0F, 0.0F, -g}},
+        {.roll = 180.0F, .pitch = 0.0F, .yaw = 0.0F, .expected_accel = {0.0F, 0.0F, g}},
+        {.roll = 90.0F, .pitch = 0.0F, .yaw = 0.0F, .expected_accel = {0.0F, -g, 0.0F}},
+        {.roll = 0.0F, .pitch = -90.0F, .yaw = 0.0F, .expected_accel = {-g, 0.0F, 0.0F}},
+    }};
+
+    for (const auto& c : cases) {
+        source.set_still_pose(c.roll, c.pitch, c.yaw);
+        run_for(100'000);
+        vk::msg::ImuSample sample{};
+        ASSERT_GT(drain(sub, sample), 0);
+        EXPECT_NEAR(sample.accel[0], c.expected_accel[0], 2.0F * accel_lsb);
+        EXPECT_NEAR(sample.accel[1], c.expected_accel[1], 2.0F * accel_lsb);
+        EXPECT_NEAR(sample.accel[2], c.expected_accel[2], 2.0F * accel_lsb);
+    }
+}
 
 }  // namespace
