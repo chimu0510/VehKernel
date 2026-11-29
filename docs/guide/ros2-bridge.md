@@ -137,7 +137,7 @@ The topics should include `/odom`, `/imu/data` and `/vehkernel/vehicle_status`. 
 
 - **`ROS_DOMAIN_ID`**: must match on both machines (unset defaults to `0`). A shell startup file such as `~/.bashrc` applies to interactive shells, whereas `vehkernel-bridge.service` reads `ROS_DOMAIN_ID` from `~/.config/vehkernel/bridge.env` and a Bridge launched over non-interactive SSH does not source `~/.bashrc`.
 - **Firewall (`ufw`)**: if `sudo ufw status` is active on either machine, allow ROS2 DDS UDP traffic (`sudo ufw allow 7400:7500/udp`).
-- **Multicast and network**: both computers must be on the same subnet with UDP multicast allowed (check that Wi-Fi AP/client isolation is disabled).
+- **Multicast and network**: both computers must be on the same subnet with UDP multicast allowed (check that Wi-Fi AP/client isolation is disabled). Over Wi-Fi, see [Network and DDS tuning (Wi-Fi)](navigation.md#network-and-dds-tuning-wi-fi) to disable Wi-Fi power save, enlarge UDP buffers, and switch to CycloneDDS unicast.
 - **Clock synchronization**: synchronize both clocks first ([Clock synchronization](companion-computer.md#clock-synchronization)); verify with `tools/setup/ntp_offset.py pool.ntp.org`. RViz drops TF and messages stamped too far from its own clock.
 
 The package installs an RViz config, which shows the TF with `base_link`'s axes, `/odom` as a trail of axes, and a grid, with the view following `base_link`:

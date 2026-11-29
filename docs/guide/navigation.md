@@ -152,18 +152,71 @@ In RViz2 on the desktop (`rviz2 -d bridge/vehkernel_bringup/rviz/navigation.rviz
 
 See [Configuration and code generation](configuration-and-codegen.md) for the broader configuration model.
 
+## Network and DDS tuning (Wi-Fi)
+
+When monitoring or teleoperating the companion computer over Wi-Fi, three host-level settings keep `/odom` and `/tf` steady at 50 Hz with low latency (< 20 ms) instead of stuttering or dropping packets ([Troubleshooting](troubleshooting.md#rviz2-stutters-freezes-and-teleports-over-wi-fi)):
+
+1. **Disable Wi-Fi power save on the companion computer** (Ubuntu on Raspberry Pi 5 enables `Power save: on` by default, buffering UDP frames in sleep intervals):
+   ```bash
+   sudo iw dev wlan0 set power_save off
+   sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf << 'EOF'
+   [connection]
+   wifi.powersave = 2
+   EOF
+   sudo systemctl restart NetworkManager
+   ```
+   Verify with `iw dev wlan0 get power_save` (expected: `Power save: off`).
+
+2. **Raise Linux UDP socket buffers on both the companion computer and desktop** (the 208 KB kernel default drops fragmented ROS2 messages under load):
+   ```bash
+   sudo tee /etc/sysctl.d/99-ros2-udp.conf << 'EOF'
+   net.core.rmem_max=16777216
+   net.core.rmem_default=8388608
+   net.core.wmem_max=16777216
+   net.core.wmem_default=8388608
+   EOF
+   sudo sysctl --system
+   ```
+
+3. **Switch both machines to CycloneDDS with unicast topic traffic** (`AllowMulticast=spdp` keeps discovery automatic while forcing `/odom`, `/tf`, `/front_lidar/scan`, and `/map` over Wi-Fi unicast with hardware ACK retries):
+   ```bash
+   sudo apt update && sudo apt install -y ros-jazzy-rmw-cyclonedds-cpp
+   mkdir -p ~/.config/vehkernel
+   cat > ~/.config/vehkernel/cyclonedds.xml << 'EOF'
+   <?xml version="1.0" encoding="UTF-8" ?>
+   <CycloneDDS xmlns="https://cdds.io/config">
+     <Domain Id="any">
+       <General>
+         <AllowMulticast>spdp</AllowMulticast>
+         <FragmentSize>1400B</FragmentSize>
+       </General>
+       <Internal>
+         <SocketReceiveBufferSize min="8MB"/>
+       </Internal>
+     </Domain>
+   </CycloneDDS>
+   EOF
+   ```
+   Add the environment variables to `~/.bashrc` on **both** machines:
+   ```bash
+   export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+   export CYCLONEDDS_URI=file://$HOME/.config/vehkernel/cyclonedds.xml
+   ```
+   On the **companion computer**, also add them to `~/.config/vehkernel/bridge.env` (using an absolute path, not `$HOME`) and restart the Bridge service:
+   ```bash
+   # Inside ~/.config/vehkernel/bridge.env:
+   RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+   CYCLONEDDS_URI=file:///home/<user>/.config/vehkernel/cyclonedds.xml
+   ```
+   ```bash
+   systemctl --user restart vehkernel-bridge.service
+   ```
+   Open new shells (or `source ~/.bashrc`) on both machines before starting `navigation.launch.py` and `rviz2`.
+
+4. **Keep `Front Depth Cloud` disabled in desktop RViz2 over Wi-Fi**: `navigation.rviz` disables **Front Depth Cloud** (`/front_camera/points`) by default because each 320×240 `PointCloud2` frame is ~1.2 MB and saturates Wi-Fi airtime; on-board Nav2 `voxel_layer` obstacle avoidance continues running locally.
+
 ## Hardware notes (Raspberry Pi 5)
 
-- **Disable Wi-Fi power save for smooth remote RViz2**: Ubuntu on Raspberry Pi 5 enables Wi-Fi power save (`Power save: on`) by default, which buffers ROS2 UDP traffic in sleep intervals and causes 0.5–1.5 s latency spikes and "freeze then teleport" jumps in desktop RViz2 even when `ping` is low and on-board `/odom` is steady at 50 Hz. Disable it immediately and persist via NetworkManager:
-  ```bash
-  sudo iw dev wlan0 set power_save off
-  sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf << 'EOF'
-  [connection]
-  wifi.powersave = 2
-  EOF
-  sudo systemctl restart NetworkManager
-  ```
-- **Remote RViz2 over Wi-Fi**: **Front Depth Cloud** (`/front_camera/points`) is disabled by default in `navigation.rviz` because each 320×240 `PointCloud2` frame is ~1.2 MB and saturates Wi-Fi via UDP fragmentation (on-board Nav2 `voxel_layer` obstacle avoidance still runs locally). For rock-solid 50 Hz `/odom` and `/tf` over Wi-Fi, raise the Linux UDP socket buffers (`rmem_default`/`wmem_default` = 8 MB, `rmem_max`/`wmem_max` = 16 MB) and switch both machines to CycloneDDS (`ros-jazzy-rmw-cyclonedds-cpp`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`) with `<AllowMulticast>spdp</AllowMulticast>` so topic data uses Wi-Fi unicast ([Troubleshooting](troubleshooting.md#rviz2-stutters-freezes-and-teleports-over-wi-fi)).
 - **User vehicle profile location**: pass the bare profile name (`vehicle:=wheeltec-4wd-diff`) so `vehkernel_bringup` automatically resolves `~/.config/vehkernel/vehicles/wheeltec-4wd-diff.toml`—the same file updated by `vk_calibrate` L3 extrinsics ([Vehicle Calibration Guide](calibration.md#practical-bring-up-notes)).
 - **USB power budget**: running the LSLiDAR N10P, Orbbec Astra S, and C50C V1.1 concurrently exceeds the unassisted per-port USB current budget on a Raspberry Pi 5. Use a powered USB hub or set `usb_max_current_enable=1` in `/boot/firmware/config.txt` (with an official 27 W USB-PD supply) if you see USB `over-current change` kernel messages ([Troubleshooting](troubleshooting.md#usb-over-current-change-on-raspberry-pi-5-with-lidar-and-depth-camera)).
 - **Headless SSH USB permissions**: `99-vehkernel-sensors.rules` grants `GROUP="plugdev"` and `MODE="0660"` for USB sensors such as the Orbbec Astra S (`2bc5:0402`), because `TAG+="uaccess"` alone only applies to active local desktop seats and does not grant access over headless SSH sessions.

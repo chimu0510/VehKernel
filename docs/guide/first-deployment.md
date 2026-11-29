@@ -188,6 +188,8 @@ On the **desktop machine** (with matching `ROS_DOMAIN_ID` and `ufw` allowing UDP
 
 ## Next steps
 
+- [Autonomous navigation](navigation.md) — sensor bring-up, SLAM mapping, localization, Nav2, and [Wi-Fi / CycloneDDS tuning](navigation.md#network-and-dds-tuning-wi-fi) for smooth remote RViz2.
+- [Vehicle calibration](calibration.md) — full L0–L3 guided calibration (`vk_calibrate`), Floor/Bench motor ID, and `COM_ARM_CHECK` enforcement.
 - [Driving the wheels](driving.md) — motor bring-up, yaw-rate tuning, USB gamepad takeover in `MANUAL`, and fault-stop checks.
-- [ROS2 Bridge](ros2-bridge.md) — launch arguments, `teleop_twist_keyboard` (`cmd_vel_stamped:=false`), and Nav2 integration.
+- [ROS2 Bridge](ros2-bridge.md) — launch arguments, `teleop_twist_keyboard` (`cmd_vel_stamped:=false`), and Bridge topics/services.
 - [Troubleshooting](troubleshooting.md) — symptom-to-fix index when a check fails.

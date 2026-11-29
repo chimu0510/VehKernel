@@ -92,6 +92,9 @@ Gyro readings are averaged over 0.2 s and each average is fused as a measurement
 
 ## Magnetometer calibration
 
+> [!NOTE]
+> For interactive, dependency-locked calibration of gyro, 6-face accelerometer, 3D magnetometer, board trim, motors, and perception extrinsics, use `vk_calibrate` ([Vehicle calibration](calibration.md)). The ULog-based `tools/log/mag_cal.py` and `tools/log/accel_check.py` workflows below remain available for offline log analysis and bench checks.
+
 The ICM20948 driver publishes calibrated magnetic field in microtesla (µT) in the vehicle body frame on `magnetometer_sample`. Uncalibrated raw measurements are subject to two primary errors:
 - **Hard-iron distortion**: permanent vehicle magnetic fields (screws, motor magnets, battery leads) that shift the origin away from zero (`CAL_MAG_XOFF`, `CAL_MAG_YOFF`, `CAL_MAG_ZOFF`).
 - **Soft-iron distortion**: ferromagnetic materials that distort the magnetic sphere into an ellipsoid with unequal axis scaling (`CAL_MAG_XSCALE`, `CAL_MAG_YSCALE`, `CAL_MAG_ZSCALE`).

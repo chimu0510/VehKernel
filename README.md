@@ -12,9 +12,12 @@
 
 Built, in SITL and on the C50C V1.1: attitude estimation, body velocity control for a wheeled vehicle, a USB gamepad, a Link to the development host, logging and replay, parameters, the local display and the bootloader.
 
-Built, in SITL and on the C50C V1.1 with a Raspberry Pi 5: the ROS2 Bridge for ROS2 Jazzy ([ROS2 Bridge](docs/guide/ros2-bridge.md)), which publishes `/odom`, the TF, `/imu/data` and the vehicle status and drives the vehicle with `/cmd_vel`, and its ROS2 test layer (L5), which runs the Bridge against SITL in CI.
+Built, in SITL and on the C50C V1.1 with a Raspberry Pi 5:
+- The ROS2 Bridge for ROS2 Jazzy ([ROS2 Bridge](docs/guide/ros2-bridge.md)), which publishes `/odom`, TF, `/imu/data`, vehicle status, and MCU parameters, drives the vehicle with `/cmd_vel`, and runs L5 SITL tests in CI.
+- Pluggable autonomous navigation ([Autonomous navigation](docs/guide/navigation.md)): declarative vehicle profiles, sensor descriptors (LSLiDAR N10P, Orbbec Astra S), `slam_toolbox` mapping/localization, AMCL, and Nav2.
+- Guided calibration with dependency locking ([Vehicle calibration](docs/guide/calibration.md)): L0–L3 calibration (`vk_calibrate`) covering board orientation, wheel geometry, IMU/mag/RC, Floor/Bench motor & encoder ID, and LiDAR/RGB-D extrinsics.
 
-Not built yet: Nav2 on top of the Bridge, vehicle models other than the wheeled one, and boards other than the C50C V1.1.
+Not built yet: vehicle models other than the wheeled one, and boards other than the C50C V1.1.
 
 What each milestone built and how far it was checked on hardware is in [`docs/specs/`](docs/specs/); open work is in the [issues](https://github.com/chimu0510/VehKernel/issues).
 
@@ -41,7 +44,7 @@ flowchart LR
 | Goal | Start with |
 |---|---|
 | **Try SITL** (no hardware required) | [Environment setup](docs/guide/setup.md), then the [Quick start](#quick-start) below and [SITL](docs/guide/sitl.md) |
-| **Deploy C50C + ROS2** (bench to first drive) | [First deployment](docs/guide/first-deployment.md), [Environment setup](docs/guide/setup.md), and [Troubleshooting](docs/guide/troubleshooting.md) |
+| **Deploy C50C + ROS2** (bench to first drive) | [First deployment](docs/guide/first-deployment.md), [Vehicle calibration](docs/guide/calibration.md), [Autonomous navigation](docs/guide/navigation.md), and [Troubleshooting](docs/guide/troubleshooting.md) |
 | **Co-develop & extend** (modules, schemas, parameters, boards) | [Architecture](docs/guide/architecture.md), [Configuration and codegen](docs/guide/configuration-and-codegen.md), and [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## Design
