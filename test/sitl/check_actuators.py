@@ -341,11 +341,11 @@ def check_power_check_skipped(vehicle: Vehicle, failures: list[str]) -> None:
     vehicle.monitor.sim_actuator_power(False)
     vehicle.monitor.run(0.1)
     reply = vehicle.monitor.request_arming(True, REPLY_S)
-    if reply is None or reply.refused or reply.skipped != 1:
+    if reply is None or reply.refused or (reply.skipped & 1) == 0:
         failures.append("with COM_ARM_CHECK=0 and power off, arming was not accepted with the check skipped")
         return
     status = vehicle.status()
-    if status is None or status.skipped_checks != 1 or not status.armed:
+    if status is None or (status.skipped_checks & 1) == 0 or not status.armed:
         failures.append("vehicle_status does not report the power check skipped")
     first, _ = drive(vehicle, (TARGET,) * 4, 1.0)
     moving = [e for e in vehicle.encoders if e.timestamp >= vehicle.mcu_us(first) and

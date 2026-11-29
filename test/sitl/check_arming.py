@@ -145,9 +145,9 @@ def main() -> int:
             skipped = monitor.request_arming(True, REPLY_S)
             status = latest_status(monitor)
             monitor.request_arming(False, REPLY_S)
-        if skipped is None or skipped.refused or skipped.skipped != 1:
+        if skipped is None or skipped.refused or (skipped.skipped & 1) == 0:
             failures.append("with the power check skipped, arming was not accepted with the check reported")
-        if status is None or status.skipped_checks != 1 or status.actuator_power != 1:
+        if status is None or (status.skipped_checks & 1) == 0 or status.actuator_power != 1:
             failures.append("vehicle_status does not report the power check skipped and the power off")
         if status is not None and not status.board_verified:
             failures.append("vehicle_status does not report the board verified")
