@@ -1,6 +1,6 @@
 # Spec 0018: Nav2 on the companion computer, with pluggable sensors and localization
 
-**Status**: in progress. Issue: [#224](https://github.com/chimu0510/VehKernel/issues/224); tickets #225 to #231, with the hardware check in #231.
+**Status**: done. Issue: [#224](https://github.com/chimu0510/VehKernel/issues/224); tickets #225 to #231, hardware check recorded in #231.
 
 Until this spec is done, this file and its issue carry the same spec; update both in the same edit.
 
@@ -49,7 +49,7 @@ Deliver the eighteenth milestone: **a `vehkernel_bringup` package that starts th
   - `sensors/`: `lslidar-n10p.toml`, `orbbec-astra-s.toml`.
   - `localization/`: `slam_toolbox.toml`, `amcl.toml`, `none.toml`, with their parameter files.
   - `maps/empty.yaml` and `maps/empty.pgm` (annotated in `REUSE.toml` so `reuse_lint` passes), for `none` and CI.
-  - `params/nav2_base.yaml`: the base Nav2 parameters.
+  - `params/nav2_base.yaml` and `params/navigate_to_pose.xml`: the base Nav2 parameters and navigate-to-pose behavior tree.
   - `launch/`: `description.launch.py` (URDF with `base_link` as root: `base_link` → `base_footprint` and `base_link` → `<name>_link`, matching `vehkernel_bridge`'s `odom` → `base_link`, published by `robot_state_publisher`), `sensors.launch.py`, `localization.launch.py`, `navigation.launch.py` (all of them, Nav2, and the Bridge when `bridge:=true`).
 - **Profile format** (ADR-0029): top-level `name`, `[footprint]` (a polygon or a radius, metres), `[limits]` (maximum forward and reverse speed, yaw rate, accelerations), `[[sensor]]` (name, model, interface table, `pose = { xyz = [..], rpy_deg = [..] }`, `roles`), `[localization]` (`backend`, `mode`, `map`). `vehkernel_bringup/profile.py` validates both structure/types and cross-checks (a known model, an interface the model accepts, a backend's required classes and roles present, unique sensor names) in pure Python with zero external dependencies (no `jsonschema`), matching `tools/generators/vkboard/` and `tools/generators/vkparams/` (ADR-0011).
 - **Speed limits and `COMPANION`'s output cap**: the default limits in `wheeltec-4wd-diff.toml` stay below what `MOT_OUT_MAX` 0.3 allows on this vehicle, so that Nav2 does not plan at speeds the MCU caps (ADR-0005); the guide explains how the two relate.
