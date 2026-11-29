@@ -6,17 +6,25 @@
 #pragma once
 
 #include <vehkernel_msgs/msg/firmware_info.hpp>
+#include <vehkernel_msgs/msg/manual_control_input.hpp>
+#include <vehkernel_msgs/msg/parameter_status.hpp>
 #include <vehkernel_msgs/msg/vehicle_status.hpp>
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
+#include <sensor_msgs/msg/magnetic_field.hpp>
 
 #include <vk/msg/firmware_info.hpp>
 #include <vk/msg/imu_sample.hpp>
+#include <vk/msg/magnetometer_sample.hpp>
+#include <vk/msg/manual_control_input.hpp>
+#include <vk/msg/parameter_status.hpp>
 #include <vk/msg/vehicle_attitude.hpp>
 #include <vk/msg/vehicle_local_odometry.hpp>
 #include <vk/msg/vehicle_status.hpp>
+#include <vk/msg/wheel_encoders.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -53,6 +61,10 @@ inline constexpr double unknown_variance = 1.0e6;
 [[nodiscard]] constexpr std::uint64_t sample_time_us(const vk::msg::ImuSample& m) { return m.timestamp; }
 [[nodiscard]] constexpr std::uint64_t sample_time_us(const vk::msg::VehicleStatus& m) { return m.timestamp; }
 [[nodiscard]] constexpr std::uint64_t sample_time_us(const vk::msg::FirmwareInfo& m) { return m.timestamp; }
+[[nodiscard]] constexpr std::uint64_t sample_time_us(const vk::msg::ParameterStatus& m) { return m.timestamp; }
+[[nodiscard]] constexpr std::uint64_t sample_time_us(const vk::msg::MagnetometerSample& m) { return m.timestamp; }
+[[nodiscard]] constexpr std::uint64_t sample_time_us(const vk::msg::WheelEncoders& m) { return m.timestamp; }
+[[nodiscard]] constexpr std::uint64_t sample_time_us(const vk::msg::ManualControlInput& m) { return m.timestamp; }
 
 struct FrameNames {
     std::string odom = "odom";
@@ -85,5 +97,14 @@ struct ImuNoise {
 [[nodiscard]] vehkernel_msgs::msg::FirmwareInfo make_firmware_info(const vk::msg::FirmwareInfo& info,
                                                                   std::int64_t stamp_ns);
 [[nodiscard]] bool same_firmware(const vk::msg::FirmwareInfo& a, const vk::msg::FirmwareInfo& b);
+
+[[nodiscard]] vehkernel_msgs::msg::ParameterStatus make_parameter_status(const vk::msg::ParameterStatus& status,
+                                                                        std::int64_t stamp_ns);
+[[nodiscard]] sensor_msgs::msg::MagneticField make_magnetic_field(const vk::msg::MagnetometerSample& sample,
+                                                                  std::int64_t stamp_ns, const FrameNames& names);
+[[nodiscard]] sensor_msgs::msg::JointState make_wheel_encoders(const vk::msg::WheelEncoders& encoders,
+                                                               std::int64_t stamp_ns, const FrameNames& names);
+[[nodiscard]] vehkernel_msgs::msg::ManualControlInput make_manual_control_input(
+    const vk::msg::ManualControlInput& input, std::int64_t stamp_ns);
 
 }  // namespace vk::bridge

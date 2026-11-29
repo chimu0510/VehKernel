@@ -211,4 +211,68 @@ bool same_firmware(const vk::msg::FirmwareInfo& a, const vk::msg::FirmwareInfo& 
            a.board_id == b.board_id;
 }
 
+vehkernel_msgs::msg::ParameterStatus make_parameter_status(const vk::msg::ParameterStatus& status,
+                                                           std::int64_t stamp_ns)
+{
+    vehkernel_msgs::msg::ParameterStatus out;
+    out.header.stamp = to_time(stamp_ns);
+    out.parameter_count = status.parameter_count;
+    out.active_sector = status.active_sector;
+    out.bytes_used = status.bytes_used;
+    out.sector_size = status.sector_size;
+    out.unsaved = status.unsaved;
+    out.pending_reboot = status.pending_reboot;
+    out.skipped_unknown = status.skipped_unknown;
+    out.skipped_wrong_type = status.skipped_wrong_type;
+    out.skipped_out_of_range = status.skipped_out_of_range;
+    out.skipped_corrupt = status.skipped_corrupt;
+    out.failed = status.failed;
+    return out;
+}
+
+sensor_msgs::msg::MagneticField make_magnetic_field(const vk::msg::MagnetometerSample& sample, std::int64_t stamp_ns,
+                                                    const FrameNames& names)
+{
+    sensor_msgs::msg::MagneticField out;
+    out.header.stamp = to_time(stamp_ns);
+    out.header.frame_id = names.base;
+    // The MCU publishes the calibrated magnetic field in body FRD in uT;
+    // sensor_msgs/MagneticField uses body FLU in Tesla (1 uT = 1e-6 T).
+    constexpr double ut_to_tesla = 1.0e-6;
+    const Vec3 field_flu = frames::frd_to_flu(to_vec3(sample.field));
+    out.magnetic_field.x = field_flu[0] * ut_to_tesla;
+    out.magnetic_field.y = field_flu[1] * ut_to_tesla;
+    out.magnetic_field.z = field_flu[2] * ut_to_tesla;
+    return out;
+}
+
+sensor_msgs::msg::JointState make_wheel_encoders(const vk::msg::WheelEncoders& encoders, std::int64_t stamp_ns,
+                                                 const FrameNames& names)
+{
+    sensor_msgs::msg::JointState out;
+    out.header.stamp = to_time(stamp_ns);
+    out.header.frame_id = names.base;
+    for (std::size_t i = 0; i < encoders.angle.size(); ++i) {
+        if ((encoders.valid & (1U << i)) != 0U) {
+            out.name.push_back("output_" + std::to_string(i + 1));
+            out.position.push_back(static_cast<double>(encoders.angle[i]));
+            out.velocity.push_back(static_cast<double>(encoders.speed[i]));
+        }
+    }
+    return out;
+}
+
+vehkernel_msgs::msg::ManualControlInput make_manual_control_input(const vk::msg::ManualControlInput& input,
+                                                                   std::int64_t stamp_ns)
+{
+    vehkernel_msgs::msg::ManualControlInput out;
+    out.header.stamp = to_time(stamp_ns);
+    out.source = static_cast<std::uint8_t>(input.source);
+    out.connected = input.connected;
+    out.sticks = input.sticks;
+    out.triggers = input.triggers;
+    out.buttons = input.buttons;
+    return out;
+}
+
 }  // namespace vk::bridge

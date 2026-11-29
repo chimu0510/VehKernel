@@ -17,6 +17,8 @@
 #include <vehkernel_bridge/transport.hpp>
 
 #include <vehkernel_msgs/msg/firmware_info.hpp>
+#include <vehkernel_msgs/msg/manual_control_input.hpp>
+#include <vehkernel_msgs/msg/parameter_status.hpp>
 #include <vehkernel_msgs/msg/vehicle_status.hpp>
 #include <vehkernel_msgs/srv/set_mode.hpp>
 
@@ -25,16 +27,22 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
+#include <sensor_msgs/msg/magnetic_field.hpp>
 #include <std_srvs/srv/set_bool.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 
 #include <vk/msg/body_velocity_setpoint.hpp>
 #include <vk/msg/firmware_info.hpp>
 #include <vk/msg/imu_sample.hpp>
+#include <vk/msg/magnetometer_sample.hpp>
+#include <vk/msg/manual_control_input.hpp>
+#include <vk/msg/parameter_status.hpp>
 #include <vk/msg/parameter_update.hpp>
 #include <vk/msg/vehicle_attitude.hpp>
 #include <vk/msg/vehicle_local_odometry.hpp>
 #include <vk/msg/vehicle_status.hpp>
+#include <vk/msg/wheel_encoders.hpp>
 
 #include <memory>
 #include <optional>
@@ -63,6 +71,10 @@ private:
     void on_imu(const vk::msg::ImuSample& sample);
     void on_status(const vk::msg::VehicleStatus& status);
     void on_firmware_info(const vk::msg::FirmwareInfo& info);
+    void on_parameter_status(const vk::msg::ParameterStatus& status);
+    void on_magnetometer(const vk::msg::MagnetometerSample& sample);
+    void on_wheel_encoders(const vk::msg::WheelEncoders& encoders);
+    void on_manual_control_input(const vk::msg::ManualControlInput& input);
 
     // The inputs. A /cmd_vel is sent on as it arrives; the zero setpoints of the idle
     // rule come from the poll timer.
@@ -100,6 +112,10 @@ private:
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
     rclcpp::Publisher<vehkernel_msgs::msg::VehicleStatus>::SharedPtr status_pub_;
     rclcpp::Publisher<vehkernel_msgs::msg::FirmwareInfo>::SharedPtr firmware_pub_;
+    rclcpp::Publisher<vehkernel_msgs::msg::ParameterStatus>::SharedPtr param_status_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::MagneticField>::SharedPtr mag_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr wheel_encoders_pub_;
+    rclcpp::Publisher<vehkernel_msgs::msg::ManualControlInput>::SharedPtr manual_control_pub_;
     // The identity last logged and published in this connection, so each is done once per change.
     std::optional<vk::msg::FirmwareInfo> logged_firmware_;
     std::optional<vk::msg::FirmwareInfo> published_firmware_;

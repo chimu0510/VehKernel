@@ -9,6 +9,8 @@ find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FirmwareInfo.msg"
+  "msg/ManualControlInput.msg"
+  "msg/ParameterStatus.msg"
   "msg/VehicleStatus.msg"
   "srv/SetMode.srv"
   DEPENDENCIES std_msgs)

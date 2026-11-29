@@ -205,6 +205,10 @@ Every output is stamped with the MCU's sample time on the companion computer's c
 | `/imu/data` | `sensor_msgs/Imu` | out | The IMU's angular velocity and acceleration in `base_link`, the orientation of the latest attitude estimate, covariances from `EKF_GYR_NOISE` and `EKF_ACC_NOISE`; sensor data QoS (best effort) |
 | `/vehkernel/vehicle_status` | `vehkernel_msgs/VehicleStatus` | out | Mode, armed, source in control, emergency stop, actuator power, arming refusal, disarm reason, reset cause |
 | `/vehkernel/firmware_info` | `vehkernel_msgs/FirmwareInfo` | out | The firmware's version, commit, dirty flag and board ID (ADR-0023), published at each connection and when it changes, transient local; the Bridge also logs it |
+| `/vehkernel/parameter_status` | `vehkernel_msgs/ParameterStatus` | out | Parameter Flash storage state (`unsaved`, `pending_reboot`, sector usage, boot skip counts, `failed`) at 1 Hz; reliable QoS |
+| `/vehkernel/mag` | `sensor_msgs/MagneticField` | out | Calibrated magnetic field in `base_frame` (FLU) in Tesla, covariance all zero (unknown); sensor data QoS (best effort) |
+| `/vehkernel/wheel_encoders` | `sensor_msgs/JointState` | out | Valid encoder outputs (`output_1`..`output_4`) in `base_frame` with accumulated angle (rad) and speed (rad/s); sensor data QoS (best effort) |
+| `/vehkernel/manual_control_input` | `vehkernel_msgs/ManualControlInput` | out | Remote-control source, connection state, normalised sticks (`-1..1`), triggers (`0..1`), and button bitmask; sensor data QoS (best effort) |
 | `/cmd_vel` | `geometry_msgs/TwistStamped`, or `Twist` | in | `linear.x` forward, `linear.y` left and `angular.z` counterclockwise, in `base_link` |
 
 | Service | Type | Effect |

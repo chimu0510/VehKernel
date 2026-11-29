@@ -312,7 +312,133 @@ TEST(Outputs, TheSampleTimeIsTimestampSampleWhereTheTopicHasOne)
     attitude.timestamp = 1;
     attitude.timestamp_sample = 2;
     EXPECT_EQ(sample_time_us(attitude), 2U);
+    vk::msg::ParameterStatus ps;
+    ps.timestamp = 13;
+    EXPECT_EQ(sample_time_us(ps), 13U);
+    vk::msg::MagnetometerSample mag;
+    mag.timestamp = 17;
+    EXPECT_EQ(sample_time_us(mag), 17U);
+    vk::msg::WheelEncoders enc;
+    enc.timestamp = 19;
+    EXPECT_EQ(sample_time_us(enc), 19U);
+    vk::msg::ManualControlInput rc;
+    rc.timestamp = 23;
+    EXPECT_EQ(sample_time_us(rc), 23U);
 }
+
+TEST(Outputs, ParameterStatusCarriesAllFieldsAndClampsNegativeStamp)
+{
+    vk::msg::ParameterStatus status{};
+    status.timestamp = 1'000;
+    status.parameter_count = 65;
+    status.active_sector = 1;
+    status.bytes_used = 2048;
+    status.sector_size = 16384;
+    status.unsaved = 3;
+    status.pending_reboot = 1;
+    status.skipped_unknown = 2;
+    status.skipped_wrong_type = 4;
+    status.skipped_out_of_range = 5;
+    status.skipped_corrupt = 6;
+    status.failed = true;
+
+    const auto out = make_parameter_status(status, 1'500'000'000);
+    EXPECT_EQ(out.header.stamp.sec, 1);
+    EXPECT_EQ(out.header.stamp.nanosec, 500'000'000U);
+    EXPECT_EQ(out.parameter_count, 65U);
+    EXPECT_EQ(out.active_sector, 1U);
+    EXPECT_EQ(out.bytes_used, 2048U);
+    EXPECT_EQ(out.sector_size, 16384U);
+    EXPECT_EQ(out.unsaved, 3U);
+    EXPECT_EQ(out.pending_reboot, 1U);
+    EXPECT_EQ(out.skipped_unknown, 2U);
+    EXPECT_EQ(out.skipped_wrong_type, 4U);
+    EXPECT_EQ(out.skipped_out_of_range, 5U);
+    EXPECT_EQ(out.skipped_corrupt, 6U);
+    EXPECT_TRUE(out.failed);
+
+    const auto clamped = make_parameter_status(status, -42);
+    EXPECT_EQ(clamped.header.stamp.sec, 0);
+    EXPECT_EQ(clamped.header.stamp.nanosec, 0U);
+}
+
+TEST(Outputs, MagneticFieldConvertsFrdToFluAndMicroteslaToTesla)
+{
+    vk::msg::MagnetometerSample sample{};
+    sample.timestamp = 5'000;
+    sample.device_instance = 0;
+    sample.field = {20.0F, 10.0F, -45.0F};  // uT in FRD
+
+    const auto out = make_magnetic_field(sample, 2'000'000'123, FrameNames{"odom", "chassis"});
+    EXPECT_EQ(out.header.stamp.sec, 2);
+    EXPECT_EQ(out.header.stamp.nanosec, 123U);
+    EXPECT_EQ(out.header.frame_id, "chassis");
+    // FRD -> FLU: x stays, y and z negate; uT -> T: * 1e-6.
+    EXPECT_NEAR(out.magnetic_field.x, 20.0e-6, 1e-12);
+    EXPECT_NEAR(out.magnetic_field.y, -10.0e-6, 1e-12);
+    EXPECT_NEAR(out.magnetic_field.z, 45.0e-6, 1e-12);
+    for (const double value : out.magnetic_field_covariance) {
+        EXPECT_DOUBLE_EQ(value, 0.0);
+    }
+}
+
+TEST(Outputs, WheelEncodersPopulatesValidOutputsOnly)
+{
+    vk::msg::WheelEncoders encoders{};
+    encoders.timestamp = 9'000;
+    encoders.angle = {1.5F, -2.5F, 3.5F, 4.5F};
+    encoders.speed = {0.5F, -1.0F, 1.5F, 2.0F};
+    encoders.valid = 0b0101;  // outputs 1 and 3 only
+
+    const auto out = make_wheel_encoders(encoders, 3'000'000'000, FrameNames{});
+    EXPECT_EQ(out.header.stamp.sec, 3);
+    EXPECT_EQ(out.header.stamp.nanosec, 0U);
+    EXPECT_EQ(out.header.frame_id, "base_link");
+    ASSERT_EQ(out.name.size(), 2U);
+    ASSERT_EQ(out.position.size(), 2U);
+    ASSERT_EQ(out.velocity.size(), 2U);
+    EXPECT_EQ(out.name[0], "output_1");
+    EXPECT_NEAR(out.position[0], 1.5, tolerance);
+    EXPECT_NEAR(out.velocity[0], 0.5, tolerance);
+    EXPECT_EQ(out.name[1], "output_3");
+    EXPECT_NEAR(out.position[1], 3.5, tolerance);
+    EXPECT_NEAR(out.velocity[1], 1.5, tolerance);
+
+    encoders.valid = 0;
+    const auto empty = make_wheel_encoders(encoders, 0, FrameNames{});
+    EXPECT_TRUE(empty.name.empty());
+    EXPECT_TRUE(empty.position.empty());
+    EXPECT_TRUE(empty.velocity.empty());
+}
+
+TEST(Outputs, ManualControlInputCarriesAllFields)
+{
+    vk::msg::ManualControlInput input{};
+    input.timestamp = 7'000;
+    input.source = static_cast<std::uint8_t>(vk::msg::ManualControlSource::Simulated);
+    input.connected = true;
+    input.sticks = {-0.5F, 0.75F, 0.25F, -1.0F};
+    input.triggers = {0.1F, 0.9F};
+    input.buttons = 0x1021U;
+
+    const auto out = make_manual_control_input(input, 4'000'000'500);
+    EXPECT_EQ(out.header.stamp.sec, 4);
+    EXPECT_EQ(out.header.stamp.nanosec, 500U);
+    EXPECT_EQ(out.source, vehkernel_msgs::msg::ManualControlInput::SOURCE_SIMULATED);
+    EXPECT_TRUE(out.connected);
+    EXPECT_FLOAT_EQ(out.sticks[0], -0.5F);
+    EXPECT_FLOAT_EQ(out.sticks[1], 0.75F);
+    EXPECT_FLOAT_EQ(out.sticks[2], 0.25F);
+    EXPECT_FLOAT_EQ(out.sticks[3], -1.0F);
+    EXPECT_FLOAT_EQ(out.triggers[0], 0.1F);
+    EXPECT_FLOAT_EQ(out.triggers[1], 0.9F);
+    EXPECT_EQ(out.buttons, 0x1021U);
+}
+
+static_assert(vehkernel_msgs::msg::ManualControlInput::SOURCE_USB_GAMEPAD ==
+              value(vk::msg::ManualControlSource::UsbGamepad));
+static_assert(vehkernel_msgs::msg::ManualControlInput::SOURCE_SIMULATED ==
+              value(vk::msg::ManualControlSource::Simulated));
 
 }  // namespace
 }  // namespace vk::bridge

@@ -129,13 +129,22 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
     tracker_config.timeout_us = service_timeout_us_;
     tracker_ = std::make_unique<RequestTracker>(send, tracker_config);
 
-    // /imu/data is sensor data; the rest keep the default: reliable, keeping the last 10 (spec 0015).
+    // /imu/data, /vehkernel/mag, /vehkernel/wheel_encoders, and /vehkernel/manual_control_input
+    // are sensor/streamed data; the rest keep reliable QoS(10) (spec 0015, spec 0019).
     odometry_pub_ = create_publisher<nav_msgs::msg::Odometry>("odom", rclcpp::QoS(10));
     imu_pub_ = create_publisher<sensor_msgs::msg::Imu>("imu/data", rclcpp::SensorDataQoS());
     status_pub_ = create_publisher<vehkernel_msgs::msg::VehicleStatus>("vehkernel/vehicle_status", rclcpp::QoS(10));
     // Transient local, so that a node started after the connection still gets it.
     firmware_pub_ = create_publisher<vehkernel_msgs::msg::FirmwareInfo>("vehkernel/firmware_info",
                                                                         rclcpp::QoS(1).transient_local());
+    param_status_pub_ =
+        create_publisher<vehkernel_msgs::msg::ParameterStatus>("vehkernel/parameter_status", rclcpp::QoS(10));
+    mag_pub_ = create_publisher<sensor_msgs::msg::MagneticField>("vehkernel/mag", rclcpp::SensorDataQoS());
+    wheel_encoders_pub_ =
+        create_publisher<sensor_msgs::msg::JointState>("vehkernel/wheel_encoders", rclcpp::SensorDataQoS());
+    manual_control_pub_ =
+        create_publisher<vehkernel_msgs::msg::ManualControlInput>("vehkernel/manual_control_input",
+                                                                  rclcpp::SensorDataQoS());
     if (publish_tf_) {
         tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
     }
@@ -153,6 +162,20 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
         [this](std::uint8_t /*instance*/, const vk::msg::VehicleStatus& status) { on_status(status); });
     session_->subscribe<vk::msg::FirmwareInfo>(
         [this](std::uint8_t /*instance*/, const vk::msg::FirmwareInfo& info) { on_firmware_info(info); });
+    session_->subscribe<vk::msg::ParameterStatus>(
+        [this](std::uint8_t /*instance*/, const vk::msg::ParameterStatus& status) { on_parameter_status(status); });
+    session_->subscribe<vk::msg::MagnetometerSample>(
+        [this](std::uint8_t instance, const vk::msg::MagnetometerSample& sample) {
+            if (instance == 0) {
+                on_magnetometer(sample);
+            }
+        });
+    session_->subscribe<vk::msg::WheelEncoders>(
+        [this](std::uint8_t /*instance*/, const vk::msg::WheelEncoders& encoders) { on_wheel_encoders(encoders); });
+    session_->subscribe<vk::msg::ManualControlInput>(
+        [this](std::uint8_t /*instance*/, const vk::msg::ManualControlInput& input) {
+            on_manual_control_input(input);
+        });
     session_->subscribe<vk::msg::ParameterUpdate>(
         [this](std::uint8_t /*instance*/, const vk::msg::ParameterUpdate& update) {
             param_client_->on_parameter_update(update.name_hash, clock_.now_us());
@@ -425,6 +448,38 @@ void BridgeNode::on_firmware_info(const vk::msg::FirmwareInfo& info)
     if (stamp.has_value()) {
         firmware_pub_->publish(make_firmware_info(info, *stamp));
         published_firmware_ = info;
+    }
+}
+
+void BridgeNode::on_parameter_status(const vk::msg::ParameterStatus& status)
+{
+    const auto stamp = stamp_ns(sample_time_us(status));
+    if (stamp.has_value()) {
+        param_status_pub_->publish(make_parameter_status(status, *stamp));
+    }
+}
+
+void BridgeNode::on_magnetometer(const vk::msg::MagnetometerSample& sample)
+{
+    const auto stamp = stamp_ns(sample_time_us(sample));
+    if (stamp.has_value()) {
+        mag_pub_->publish(make_magnetic_field(sample, *stamp, names_));
+    }
+}
+
+void BridgeNode::on_wheel_encoders(const vk::msg::WheelEncoders& encoders)
+{
+    const auto stamp = stamp_ns(sample_time_us(encoders));
+    if (stamp.has_value()) {
+        wheel_encoders_pub_->publish(make_wheel_encoders(encoders, *stamp, names_));
+    }
+}
+
+void BridgeNode::on_manual_control_input(const vk::msg::ManualControlInput& input)
+{
+    const auto stamp = stamp_ns(sample_time_us(input));
+    if (stamp.has_value()) {
+        manual_control_pub_->publish(make_manual_control_input(input, *stamp));
     }
 }
 
