@@ -327,6 +327,14 @@ add_test(NAME bringup_profile
     ${CMAKE_SOURCE_DIR}/bridge/vehkernel_bringup/test/test_save_map.py)
 set_tests_properties(bringup_profile PROPERTIES ENVIRONMENT
   "PYTHONPATH=${CMAKE_SOURCE_DIR}/bridge/vehkernel_bringup;PYTHONDONTWRITEBYTECODE=1")
+add_test(NAME calibrate_core
+  COMMAND ${Python3_EXECUTABLE} -m pytest -q -p no:cacheprovider
+    ${CMAKE_SOURCE_DIR}/bridge/vehkernel_calibrate/test/test_core_dag.py
+    ${CMAKE_SOURCE_DIR}/bridge/vehkernel_calibrate/test/test_core_fingerprint.py
+    ${CMAKE_SOURCE_DIR}/bridge/vehkernel_calibrate/test/test_core_inversion.py
+    ${CMAKE_SOURCE_DIR}/bridge/vehkernel_calibrate/test/test_core_session.py)
+set_tests_properties(calibrate_core PROPERTIES ENVIRONMENT
+  "PYTHONPATH=${CMAKE_SOURCE_DIR}/bridge/vehkernel_calibrate;PYTHONDONTWRITEBYTECODE=1")
 add_test(NAME serial_flasher
   COMMAND ${Python3_EXECUTABLE} -m pytest -q -p no:cacheprovider ${CMAKE_SOURCE_DIR}/tools/flash/tests)
 add_test(NAME setup_tools

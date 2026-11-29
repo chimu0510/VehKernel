@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Interactive terminal CLI (`vk_calibrate`) for guided calibration (ADR-0030, spec 0019)."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Any
+
+from vehkernel_calibrate.core.dag import CalibrationDag
+from vehkernel_calibrate.core.session import (
+    NOOP_TEST_STEP_ID,
+    CalibrationSession,
+    CancelStep,
+    CommitResult,
+    ConfirmPrompt,
+    Error,
+    PreviewResult,
+    ProgressUpdate,
+    PromptUser,
+    SessionEvent,
+    StartStep,
+    StepStateChanged,
+)
+from vehkernel_calibrate.transport.base import McuTransport
+from vehkernel_calibrate.transport.direct_link import DirectLinkTransport
+
+
+def format_status_table(dag: CalibrationDag) -> str:
+    """Formats the calibration DAG as a human-readable status table."""
+    lines = [
+        f"{'STEP':<20} {'LVL':<4} {'STATE':<8} {'NOTES'}",
+        "-" * 72,
+    ]
+    for sid in dag.step_ids:
+        spec = dag.spec(sid)
+        state = dag.state(sid)
+        missing = dag.missing_upstreams(sid)
+        notes = f"needs: {', '.join(missing)}" if missing else spec.description
+        lines.append(f"{sid:<20} L{spec.level:<3} {state.value:<8} {notes}")
+    return "\n".join(lines)
+
+
+def _build_transport(args: argparse.Namespace) -> McuTransport:
+    if args.transport == "direct":
+        if args.serial:
+            return DirectLinkTransport(
+                serial_port=args.serial,
+                serial_baud=args.baud,
+                msg_dir=args.msg_dir,
+            )
+        host, _, port_str = args.udp.rpartition(":")
+        return DirectLinkTransport(
+            udp_host=host or "127.0.0.1",
+            udp_port=int(port_str) if port_str else 14550,
+            msg_dir=args.msg_dir,
+        )
+    if args.transport == "ros2":
+        from vehkernel_calibrate.transport.ros2_bridge import Ros2BridgeTransport  # noqa: PLC0415
+
+        return Ros2BridgeTransport(bridge_prefix=args.bridge_prefix)
+    raise ValueError(f"Unknown transport: {args.transport}")
+
+
+def _run_step_interactive(
+    session: CalibrationSession,
+    step_id: str,
+    input_fn: Any = input,
+    output_fn: Any = print,
+    auto_confirm: bool = False,
+) -> int:
+    """Executes one step through the CalibrationSession event/action loop."""
+    events: list[SessionEvent] = session.dispatch(StartStep(step_id=step_id))
+    while events:
+        next_events: list[SessionEvent] = []
+        for ev in events:
+            if isinstance(ev, Error):
+                output_fn(f"[error] {ev.code}: {ev.message}")
+                return 1
+            if isinstance(ev, PromptUser):
+                output_fn(f"[prompt] {ev.message}")
+                if auto_confirm:
+                    resp = "ok"
+                else:
+                    resp = input_fn(f"  Choose ({'/'.join(ev.options)}): ").strip() or "ok"
+                if resp.lower() in ("cancel", "abort", "no", "q"):
+                    session.dispatch(CancelStep(step_id=step_id))
+                    output_fn(f"[aborted] Step '{step_id}' cancelled; MCU left unchanged.")
+                    return 0
+                next_events.extend(
+                    session.dispatch(
+                        ConfirmPrompt(step_id=step_id, prompt_id=ev.prompt_id, response=resp)
+                    )
+                )
+            elif isinstance(ev, ProgressUpdate):
+                pct = round(ev.progress * 100)
+                output_fn(f"[progress {pct}%] {ev.message}")
+            elif isinstance(ev, PreviewResult):
+                output_fn(f"[preview] {ev.summary}")
+                if auto_confirm:
+                    ans = "y"
+                else:
+                    ans = input_fn("  Commit to MCU Flash? [y/N]: ").strip().lower()
+                if ans in ("y", "yes"):
+                    next_events.extend(session.dispatch(CommitResult(step_id=step_id)))
+                else:
+                    session.dispatch(CancelStep(step_id=step_id))
+                    output_fn(f"[aborted] Step '{step_id}' not committed; MCU left unchanged.")
+                    return 0
+            elif isinstance(ev, StepStateChanged):
+                output_fn(f"[state] {ev.step_id}: {ev.old_state} -> {ev.new_state}")
+        events = next_events
+    return 0
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="vk_calibrate",
+        description="Interactive guided calibration CLI for Vehkernel (ADR-0030, spec 0019).",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=("ros2", "direct"),
+        default="ros2",
+        help="Transport backend: 'ros2' via vehkernel_bridge (default) or 'direct' via vklink.",
+    )
+    parser.add_argument("--udp", default="127.0.0.1:14550", help="UDP host:port for direct transport.")
+    parser.add_argument("--serial", default=None, help="Serial device path for direct transport.")
+    parser.add_argument("--baud", type=int, default=921600, help="Serial baud rate for direct transport.")
+    parser.add_argument("--msg-dir", default=None, help="Path to generated vkmsg.py directory.")
+    parser.add_argument("--bridge-prefix", default="/bridge", help="ROS2 Bridge node service prefix.")
+    parser.add_argument("--status", action="store_true", help="Print step status table and exit.")
+    parser.add_argument("--step", default=None, help="Run a single step (e.g. 'noop_test') and exit.")
+    parser.add_argument("--yes", action="store_true", help="Auto-confirm prompts (for non-interactive checks).")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    transport = _build_transport(args)
+    session = CalibrationSession(transport)
+    try:
+        transport.connect()
+        session.sync()
+        if args.status:
+            print(format_status_table(session.dag))
+            return 0
+        if args.step:
+            return _run_step_interactive(session, args.step, auto_confirm=args.yes)
+
+        while True:
+            print()
+            print(format_status_table(session.dag))
+            print(f"\nEnter a step id (or '{NOOP_TEST_STEP_ID}'), 'r' to refresh, or 'q' to quit:")
+            choice = input("> ").strip()
+            if choice in ("q", "quit", "exit"):
+                return 0
+            if choice in ("r", "refresh", ""):
+                session.sync()
+                continue
+            _run_step_interactive(session, choice, auto_confirm=args.yes)
+    except (KeyboardInterrupt, EOFError):
+        if session.active_step is not None:
+            session.dispatch(CancelStep(step_id=session.active_step))
+        print("\nAborted cleanly; MCU calibration state left unchanged.")
+        return 130
+    finally:
+        transport.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

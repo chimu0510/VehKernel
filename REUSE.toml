@@ -30,6 +30,7 @@ path = [
     "bootloader/UPSTREAM",
     "bridge/vehkernel_bringup/maps/*.pgm",
     "bridge/vehkernel_bringup/resource/vehkernel_bringup",
+    "bridge/vehkernel_calibrate/resource/vehkernel_calibrate",
 ]
 SPDX-FileCopyrightText = "Vehkernel contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
