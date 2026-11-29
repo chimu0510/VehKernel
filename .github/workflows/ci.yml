@@ -80,6 +80,13 @@ jobs:
           path: build/sitl/app/vehkernel-sitl
           if-no-files-found: error
 
+      - name: Keep generated Python schema messages
+        uses: actions/upload-artifact@v4
+        with:
+          name: vkmsg-${{ matrix.runs-on }}
+          path: build/sitl/generated/schema/python/vkmsg.py
+          if-no-files-found: error
+
       # Each Link fuzz target for 60 s, three at a time (docs/guide/testing.md).
       - name: Fuzz the Link decoders
         run: |
@@ -113,17 +120,24 @@ jobs:
           name: sitl-${{ matrix.runs-on }}
           path: sitl
 
+      - name: Download generated Python schema messages
+        uses: actions/download-artifact@v4
+        with:
+          name: vkmsg-${{ matrix.runs-on }}
+          path: sitl-vkmsg
+
       # clang-tidy with the repository .clang-tidy, every finding an error (ADR-0018).
       # The L5 tests run SITL, whose executable VK_SITL_EXECUTABLE names, with the same
       # second attempt as the SITL checks of the build job: it judges timing on a shared
       # runner (docs/guide/testing.md). The artifact does not keep the executable bit.
       # The script below is one single-quoted bash argument: no apostrophes in it.
-      - name: Build and test Bridge and Bringup with colcon
+      - name: Build and test Bridge, Bringup, and Calibrate with colcon
         timeout-minutes: 30
         run: |
           chmod +x sitl/vehkernel-sitl
           docker run --rm -v "$PWD:/work" -w /work/bridge \
             -e VK_SITL_EXECUTABLE=/work/sitl/vehkernel-sitl \
+            -e VK_MSG_PYTHON_DIR=/work/sitl-vkmsg \
             ros:jazzy-ros-base@sha256:5147d3ae250ce754afd399f6bfec15b33dd4e473ca357e30432a3182031bfad6 \
             bash -eo pipefail -c '
               source /opt/ros/jazzy/setup.bash
@@ -142,9 +156,9 @@ jobs:
                 ros-jazzy-robot-state-publisher \
                 ros-jazzy-slam-toolbox \
                 ros-jazzy-tf2-ros
-              colcon build --packages-up-to vehkernel_bridge vehkernel_bringup --cmake-args -DVK_CLANG_TIDY=ON
+              colcon build --packages-up-to vehkernel_bridge vehkernel_bringup vehkernel_calibrate --cmake-args -DVK_CLANG_TIDY=ON
               source install/setup.bash
-              colcon test --packages-select vehkernel_bridge vehkernel_bringup --ctest-args --repeat until-pass:2
+              colcon test --packages-select vehkernel_bridge vehkernel_bringup vehkernel_calibrate --ctest-args --repeat until-pass:2
               colcon test-result --verbose
             '
 

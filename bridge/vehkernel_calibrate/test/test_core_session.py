@@ -134,3 +134,26 @@ def test_commit_requires_flash_saved() -> None:
     assert isinstance(commit_events[0], Error)
     assert commit_events[0].code == "flash_save_timeout"
     assert session.dag.state("gyro_bias") == StepState.READY
+
+
+def test_register_default_routines_covers_all_l1_to_l3_steps() -> None:
+    from vehkernel_calibrate.routines import register_default_routines
+
+    class _SubTransport(FakeTransport):
+        def subscribe_telemetry(self, topic: str, callback: object) -> None:
+            pass
+
+    session = CalibrationSession(_SubTransport())
+    register_default_routines(session)
+    expected = {
+        "gyro_bias",
+        "accel_6face",
+        "mag_3d",
+        "radio_rc",
+        "board_alignment",
+        "motor_id",
+        "rgbd_tilt_height",
+        "lidar_orientation",
+        "rgbd_yaw",
+    }
+    assert expected.issubset(session._runners.keys())

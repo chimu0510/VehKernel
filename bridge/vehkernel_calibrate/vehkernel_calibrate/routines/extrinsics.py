@@ -111,7 +111,7 @@ def parse_laserscan_2d(msg: Any) -> LaserScan2D:
 
 
 def _extract_imu_flu(msg: Any) -> tuple[Vector3, Vector3] | None:
-    """Extracts (accel, gyro) from sensor_msgs/Imu or vkmsg imu_sample."""
+    """Extracts (accel, gyro) in body FLU from sensor_msgs/Imu or vkmsg imu_sample."""
     if hasattr(msg, "linear_acceleration") and hasattr(msg, "angular_velocity"):
         a = msg.linear_acceleration
         g = msg.angular_velocity
@@ -119,7 +119,7 @@ def _extract_imu_flu(msg: Any) -> tuple[Vector3, Vector3] | None:
     if hasattr(msg, "accel") and hasattr(msg, "gyro"):
         a = msg.accel
         g = msg.gyro
-        return (float(a[0]), float(a[1]), float(a[2])), (float(g[0]), float(g[1]), float(g[2]))
+        return (float(a[0]), -float(a[1]), -float(a[2])), (float(g[0]), -float(g[1]), -float(g[2]))
     return None
 
 

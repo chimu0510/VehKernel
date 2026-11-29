@@ -6,14 +6,20 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
 
-from sitl_support import free_udp_port
-from still_poses import StillPoseClient
-from vehkernel_calibrate.core.dag import StepState
-from vehkernel_calibrate.core.session import (
+_REPO = Path(__file__).resolve().parents[3]
+for _extra in (_REPO / "test" / "sitl", _REPO / "tools" / "link"):
+    if _extra.is_dir() and str(_extra) not in sys.path:
+        sys.path.insert(0, str(_extra))
+
+from sitl_support import free_udp_port  # noqa: E402
+from still_poses import StillPoseClient  # noqa: E402
+from vehkernel_calibrate.core.dag import StepState  # noqa: E402
+from vehkernel_calibrate.core.session import (  # noqa: E402
     CalibrationSession,
     CommitResult,
     ConfirmPrompt,
@@ -22,9 +28,9 @@ from vehkernel_calibrate.core.session import (
     PromptUser,
     StartStep,
 )
-from vehkernel_calibrate.routines.mag_rc import register_mag_rc_routines
-from vehkernel_calibrate.transport.direct_link import DirectLinkTransport
-from vklink.enums import ArmingResult
+from vehkernel_calibrate.routines.mag_rc import register_mag_rc_routines  # noqa: E402
+from vehkernel_calibrate.transport.direct_link import DirectLinkTransport  # noqa: E402
+from vklink.enums import ArmingResult  # noqa: E402
 
 SITL = os.environ.get("VK_SITL_EXECUTABLE", "")
 SKIP_REASON = "VK_SITL_EXECUTABLE does not name a SITL executable: build the sitl preset and set it"

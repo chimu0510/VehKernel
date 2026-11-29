@@ -69,9 +69,10 @@ def _run_step_interactive(
     input_fn: Any = input,
     output_fn: Any = print,
     auto_confirm: bool = False,
+    options: dict[str, Any] | None = None,
 ) -> int:
     """Executes one step through the CalibrationSession event/action loop."""
-    events: list[SessionEvent] = session.dispatch(StartStep(step_id=step_id))
+    events: list[SessionEvent] = session.dispatch(StartStep(step_id=step_id, options=options or {}))
     while events:
         next_events: list[SessionEvent] = []
         for ev in events:
@@ -80,10 +81,11 @@ def _run_step_interactive(
                 return 1
             if isinstance(ev, PromptUser):
                 output_fn(f"[prompt] {ev.message}")
+                default_opt = ev.options[0] if ev.options else "ok"
                 if auto_confirm:
-                    resp = "ok"
+                    resp = default_opt
                 else:
-                    resp = input_fn(f"  Choose ({'/'.join(ev.options)}): ").strip() or "ok"
+                    resp = input_fn(f"  Choose ({'/'.join(ev.options)}): ").strip() or default_opt
                 if resp.lower() in ("cancel", "abort", "no", "q"):
                     session.dispatch(CancelStep(step_id=step_id))
                     output_fn(f"[aborted] Step '{step_id}' cancelled; MCU left unchanged.")
@@ -101,7 +103,7 @@ def _run_step_interactive(
                 if auto_confirm:
                     ans = "y"
                 else:
-                    ans = input_fn("  Commit to MCU Flash? [y/N]: ").strip().lower()
+                    ans = input_fn("  Commit calibration result? [y/N]: ").strip().lower()
                 if ans in ("y", "yes"):
                     next_events.extend(session.dispatch(CommitResult(step_id=step_id)))
                 else:
@@ -130,10 +132,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--baud", type=int, default=921600, help="Serial baud rate for direct transport.")
     parser.add_argument("--msg-dir", default=None, help="Path to generated vkmsg.py directory.")
     parser.add_argument("--bridge-prefix", default="/bridge", help="ROS2 Bridge node service prefix.")
+    parser.add_argument("--vehicle", default=None, help="Vehicle profile name or .toml path (for L3 extrinsics).")
+    parser.add_argument(
+        "--mode",
+        choices=("floor", "bench"),
+        default=None,
+        help="Motor calibration mode ('floor' or 'bench') for motor_id.",
+    )
     parser.add_argument("--status", action="store_true", help="Print step status table and exit.")
-    parser.add_argument("--step", default=None, help="Run a single step (e.g. 'noop_test') and exit.")
+    parser.add_argument("--step", default=None, help="Run a single step (e.g. 'gyro_bias') and exit.")
     parser.add_argument("--yes", action="store_true", help="Auto-confirm prompts (for non-interactive checks).")
     return parser.parse_args(argv)
+
+
+def _step_options(args: argparse.Namespace) -> dict[str, Any]:
+    opts: dict[str, Any] = {}
+    if args.vehicle:
+        opts["vehicle"] = args.vehicle
+    if args.mode:
+        opts["mode"] = args.mode
+    return opts
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -141,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     transport = _build_transport(args)
     session = CalibrationSession(transport)
     register_default_routines(session)
+    step_opts = _step_options(args)
     try:
         transport.connect()
         session.sync()
@@ -148,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
             print(format_status_table(session.dag))
             return 0
         if args.step:
-            return _run_step_interactive(session, args.step, auto_confirm=args.yes)
+            return _run_step_interactive(session, args.step, auto_confirm=args.yes, options=step_opts)
 
         while True:
             print()
@@ -160,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             if choice in ("r", "refresh", ""):
                 session.sync()
                 continue
-            _run_step_interactive(session, choice, auto_confirm=args.yes)
+            _run_step_interactive(session, choice, auto_confirm=args.yes, options=step_opts)
     except (KeyboardInterrupt, EOFError):
         if session.active_step is not None:
             session.dispatch(CancelStep(step_id=session.active_step))

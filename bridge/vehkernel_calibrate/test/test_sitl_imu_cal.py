@@ -7,13 +7,19 @@ import os
 import signal
 import socket
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
 
-from still_poses import StillPoseClient
-from vehkernel_calibrate.core.dag import StepState
-from vehkernel_calibrate.core.session import (
+_REPO = Path(__file__).resolve().parents[3]
+for _extra in (_REPO / "test" / "sitl", _REPO / "tools" / "link"):
+    if _extra.is_dir() and str(_extra) not in sys.path:
+        sys.path.insert(0, str(_extra))
+
+from still_poses import StillPoseClient  # noqa: E402
+from vehkernel_calibrate.core.dag import StepState  # noqa: E402
+from vehkernel_calibrate.core.session import (  # noqa: E402
     CalibrationSession,
     CommitResult,
     ConfirmPrompt,
@@ -22,9 +28,9 @@ from vehkernel_calibrate.core.session import (
     PromptUser,
     StartStep,
 )
-from vehkernel_calibrate.routines.imu import register_imu_routines
-from vehkernel_calibrate.transport.direct_link import DirectLinkTransport
-from vklink.enums import Mode
+from vehkernel_calibrate.routines.imu import register_imu_routines  # noqa: E402
+from vehkernel_calibrate.transport.direct_link import DirectLinkTransport  # noqa: E402
+from vklink.enums import Mode  # noqa: E402
 
 SITL = os.environ.get("VK_SITL_EXECUTABLE", "")
 SKIP_REASON = "VK_SITL_EXECUTABLE does not name a SITL executable: build the sitl preset and set it"
