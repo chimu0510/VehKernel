@@ -918,13 +918,15 @@ def generate_nav2_overlay(
             "footprint": f"[{pts_str}]",
             "footprint_padding": 0.01,
         }
-        # NavfnPlanner is a circular 2D planner that only enforces the inscribed radius.
-        # An axle-centered asymmetric polygon (e.g. front-drive axle with short nose) has a tiny
-        # inscribed radius, causing paths to hug walls. Give global_costmap a circular radius
-        # matching half-width + small margin so global paths stay centered in corridors while
-        # local_costmap + MPPI CostCritic (consider_footprint: true) enforce the exact polygon.
+        # NavfnPlanner is a circular 2D planner that only enforces robot_radius as its
+        # impassable inscribed radius. Using > half_width + margin can pinch narrow
+        # doorways (0.75-0.85 m) completely shut on the 5 cm global grid, while the tiny
+        # asymmetric polygon inscribed radius (e.g. 0.15 m) hugs walls. Using 0.8 * half_width
+        # keeps global paths open through tight doorways (with inflation_layer centering them)
+        # while local_costmap (2.5 cm) + MPPI CostCritic (consider_footprint: true) enforce
+        # the exact oriented polygon locally.
         half_width = max(abs(y) for _, y in profile.footprint.polygon)
-        global_footprint_params: dict[str, Any] = {"robot_radius": round(half_width + 0.03, 3)}
+        global_footprint_params: dict[str, Any] = {"robot_radius": round(half_width * 0.8, 3)}
     else:
         local_footprint_params = {"robot_radius": profile.footprint.radius}
         global_footprint_params = {"robot_radius": profile.footprint.radius}
