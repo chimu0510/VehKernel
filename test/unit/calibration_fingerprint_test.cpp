@@ -144,8 +144,8 @@ std::int32_t eval_vector(const VectorCase& v)
         return eval_dynamic<3>(v.params, v.upstream);
     }
     if (v.step == "CAL_MOT_FP") {
-        EXPECT_EQ(v.params.size(), 13U);
-        return eval_dynamic<13>(v.params, v.upstream);
+        EXPECT_EQ(v.params.size(), 17U);
+        return eval_dynamic<17>(v.params, v.upstream);
     }
     if (v.step == "CAL_RC_FP") {
         EXPECT_EQ(v.params.size(), 18U);
@@ -231,7 +231,7 @@ TEST(CalibrationFingerprintTest, CommanderTaskEnforcesAndRecomputesOnParameterUp
     vk::params::cal.acc_fp = 477240214;
     vk::params::cal.mag_fp = 360923442;
     vk::params::cal.trim_fp = 1238407749;
-    vk::params::cal.mot_fp = 1054839244;
+    vk::params::cal.mot_fp = 2068661383;
     vk::params::cal.rc_fp = 2121865231;
     fake_now += 5'000;
     queue.process();

@@ -28,7 +28,9 @@ bool is_fingerprint_input(std::uint32_t hash)
         param_hash("WHL_RIGHT_OUT"),  param_hash("WHL_REAR_L_OUT"), param_hash("WHL_REAR_R_OUT"),
         param_hash("MOT1_REV"),       param_hash("MOT2_REV"),       param_hash("MOT3_REV"),
         param_hash("MOT4_REV"),       param_hash("MOT1_ENC_REV"),   param_hash("MOT2_ENC_REV"),
-        param_hash("MOT3_ENC_REV"),   param_hash("MOT4_ENC_REV"),   param_hash("RC1_MIN"),
+        param_hash("MOT3_ENC_REV"),   param_hash("MOT4_ENC_REV"),   param_hash("MOT1_ENC_CH"),
+        param_hash("MOT2_ENC_CH"),    param_hash("MOT3_ENC_CH"),    param_hash("MOT4_ENC_CH"),
+        param_hash("RC1_MIN"),
         param_hash("RC1_TRIM"),       param_hash("RC1_MAX"),        param_hash("RC1_REV"),
         param_hash("RC2_MIN"),        param_hash("RC2_TRIM"),       param_hash("RC2_MAX"),
         param_hash("RC2_REV"),        param_hash("RC3_MIN"),        param_hash("RC3_TRIM"),
@@ -242,6 +244,10 @@ void CommanderTask::recompute_fingerprints()
     const std::int32_t mot2_enc_rev = params::mot.mot2_enc_rev;
     const std::int32_t mot3_enc_rev = params::mot.mot3_enc_rev;
     const std::int32_t mot4_enc_rev = params::mot.mot4_enc_rev;
+    const std::int32_t mot1_enc_ch = params::mot.mot1_enc_ch;
+    const std::int32_t mot2_enc_ch = params::mot.mot2_enc_ch;
+    const std::int32_t mot3_enc_ch = params::mot.mot3_enc_ch;
+    const std::int32_t mot4_enc_ch = params::mot.mot4_enc_ch;
 #else
     const std::int32_t mot1_rev = 0;
     const std::int32_t mot2_rev = 0;
@@ -251,6 +257,10 @@ void CommanderTask::recompute_fingerprints()
     const std::int32_t mot2_enc_rev = 0;
     const std::int32_t mot3_enc_rev = 0;
     const std::int32_t mot4_enc_rev = 0;
+    const std::int32_t mot1_enc_ch = 1;
+    const std::int32_t mot2_enc_ch = 2;
+    const std::int32_t mot3_enc_ch = 3;
+    const std::int32_t mot4_enc_ch = 4;
 #endif
     const std::array mot_upstream{recomputed_gyr_fp_, recomputed_acc_fp_, recomputed_trim_fp_};
     recomputed_mot_fp_ = core::compute_fingerprint(
@@ -268,6 +278,10 @@ void CommanderTask::recompute_fingerprints()
             FingerprintParam::from_int("MOT2_ENC_REV", mot2_enc_rev),
             FingerprintParam::from_int("MOT3_ENC_REV", mot3_enc_rev),
             FingerprintParam::from_int("MOT4_ENC_REV", mot4_enc_rev),
+            FingerprintParam::from_int("MOT1_ENC_CH", mot1_enc_ch),
+            FingerprintParam::from_int("MOT2_ENC_CH", mot2_enc_ch),
+            FingerprintParam::from_int("MOT3_ENC_CH", mot3_enc_ch),
+            FingerprintParam::from_int("MOT4_ENC_CH", mot4_enc_ch),
         },
         mot_upstream);
 

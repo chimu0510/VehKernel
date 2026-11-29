@@ -17,10 +17,22 @@ Settings settings_from_parameters()
     const auto& mot = params::mot;
     Settings settings;
     settings.outputs = {{
-        {.reversed = mot.mot1_rev != 0, .encoder_reversed = mot.mot1_enc_rev != 0, .counts_per_turn = mot.mot1_cpr},
-        {.reversed = mot.mot2_rev != 0, .encoder_reversed = mot.mot2_enc_rev != 0, .counts_per_turn = mot.mot2_cpr},
-        {.reversed = mot.mot3_rev != 0, .encoder_reversed = mot.mot3_enc_rev != 0, .counts_per_turn = mot.mot3_cpr},
-        {.reversed = mot.mot4_rev != 0, .encoder_reversed = mot.mot4_enc_rev != 0, .counts_per_turn = mot.mot4_cpr},
+        {.reversed = mot.mot1_rev != 0,
+         .encoder_reversed = mot.mot1_enc_rev != 0,
+         .encoder_channel = static_cast<std::uint8_t>(mot.mot1_enc_ch),
+         .counts_per_turn = mot.mot1_cpr},
+        {.reversed = mot.mot2_rev != 0,
+         .encoder_reversed = mot.mot2_enc_rev != 0,
+         .encoder_channel = static_cast<std::uint8_t>(mot.mot2_enc_ch),
+         .counts_per_turn = mot.mot2_cpr},
+        {.reversed = mot.mot3_rev != 0,
+         .encoder_reversed = mot.mot3_enc_rev != 0,
+         .encoder_channel = static_cast<std::uint8_t>(mot.mot3_enc_ch),
+         .counts_per_turn = mot.mot3_cpr},
+        {.reversed = mot.mot4_rev != 0,
+         .encoder_reversed = mot.mot4_enc_rev != 0,
+         .encoder_channel = static_cast<std::uint8_t>(mot.mot4_enc_ch),
+         .counts_per_turn = mot.mot4_cpr},
     }};
     settings.loop = {.p = mot.spd_p, .i = mot.spd_i, .ff = mot.spd_ff, .max_speed = mot.max_spd,
                      .out_max = mot.out_max, .slew_rate = mot.slewrate};

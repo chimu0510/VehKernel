@@ -135,7 +135,7 @@ SENS_TRIM_YAW = 0.0
 [[vector]]
 name = "mot_defaults"
 step = "CAL_MOT_FP"
-expected = 1054839244
+expected = 2068661383
 upstream = [181923082, 477240214, 1238407749]
 [vector.int_params]
 FRAME_TYPE = 0
@@ -151,12 +151,16 @@ MOT1_ENC_REV = 0
 MOT2_ENC_REV = 0
 MOT3_ENC_REV = 0
 MOT4_ENC_REV = 0
+MOT1_ENC_CH = 1
+MOT2_ENC_CH = 2
+MOT3_ENC_CH = 3
+MOT4_ENC_CH = 4
 [vector.float_params]
 
 [[vector]]
 name = "mot_skid4wd_reversed"
 step = "CAL_MOT_FP"
-expected = 448329430
+expected = 1904188249
 upstream = [1047627245, 2005665341, 1130342660]
 [vector.int_params]
 FRAME_TYPE = 1
@@ -172,6 +176,10 @@ MOT1_ENC_REV = 0
 MOT2_ENC_REV = 1
 MOT3_ENC_REV = 1
 MOT4_ENC_REV = 0
+MOT1_ENC_CH = 2
+MOT2_ENC_CH = 1
+MOT3_ENC_CH = 4
+MOT4_ENC_CH = 3
 [vector.float_params]
 
 [[vector]]

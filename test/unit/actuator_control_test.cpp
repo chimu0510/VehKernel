@@ -186,4 +186,32 @@ TEST(OutputStage, SlewsOpenLoopDutiesButLetsAStopThrough)
     EXPECT_FLOAT_EQ(vk::actuators::slew(0.0F, 0.2F, 0.0F, 0.005F), 0.2F);
 }
 
+TEST(ActuatorControlBinding, RemapsEncoderChannelAndReprimesWithoutJump)
+{
+    ActuatorControl control{2};
+    Settings settings{};
+    settings.outputs[0].encoder_channel = 2;  // output 1 reads hardware encoder 2
+    settings.outputs[1].encoder_channel = 1;  // output 2 reads hardware encoder 1
+    settings.outputs[0].counts_per_turn = 1000.0F;
+    settings.outputs[1].counts_per_turn = 1000.0F;
+
+    const std::array<float, 2> targets{nan, nan};
+    std::array<std::uint16_t, 2> counts{1000, 5000};
+    control.step(dt, counts, targets, false, settings);
+    EXPECT_DOUBLE_EQ(control.output(0).angle, 0.0);
+    EXPECT_DOUBLE_EQ(control.output(1).angle, 0.0);
+
+    // Advance hardware encoder 2 by +250 counts (quarter turn) while encoder 1 stays fixed.
+    counts = {1000, 5250};
+    control.step(dt, counts, targets, false, settings);
+    EXPECT_NEAR(control.output(0).angle, std::numbers::pi_v<double> / 2.0, 1e-4);
+    EXPECT_DOUBLE_EQ(control.output(1).angle, 0.0);
+
+    // Switching output 1 back to hardware encoder 1 re-primes without a count-difference jump.
+    settings.outputs[0].encoder_channel = 1;
+    control.step(dt, counts, targets, false, settings);
+    EXPECT_NEAR(control.output(0).angle, std::numbers::pi_v<double> / 2.0, 1e-4);
+    EXPECT_FLOAT_EQ(control.output(0).speed, 0.0F);
+}
+
 }  // namespace

@@ -25,11 +25,20 @@ void ActuatorControl::step(float dt_s, std::span<const std::uint16_t> counts, st
     for (std::size_t i = 0; i < size_ && i < counts.size(); ++i) {
         Wheel& wheel = wheels_[i];
         const OutputSettings& output = settings.outputs[i];
+        const std::size_t enc_idx =
+            (output.encoder_channel >= 1 && output.encoder_channel <= counts.size())
+                ? static_cast<std::size_t>(output.encoder_channel - 1)
+                : i;
+        const auto active_ch = static_cast<std::uint8_t>(enc_idx + 1);
+        const std::uint16_t count = counts[enc_idx];
 
-        // A 16-bit difference wraps correctly on any timer width.
-        const auto delta = static_cast<std::int16_t>(static_cast<std::uint16_t>(counts[i] - wheel.last_count));
-        const float counts_moved = wheel.primed ? static_cast<float>(output.encoder_reversed ? -delta : delta) : 0.0F;
-        wheel.last_count = counts[i];
+        // A 16-bit difference wraps correctly on any timer width. Re-prime if the
+        // bound hardware encoder channel changed so switching MOTn_ENC_CH never jumps.
+        const bool same_channel = wheel.primed && wheel.last_encoder_channel == active_ch;
+        const auto delta = static_cast<std::int16_t>(static_cast<std::uint16_t>(count - wheel.last_count));
+        const float counts_moved = same_channel ? static_cast<float>(output.encoder_reversed ? -delta : delta) : 0.0F;
+        wheel.last_count = count;
+        wheel.last_encoder_channel = active_ch;
         wheel.primed = true;
         const float turned = counts_moved * 2.0F * std::numbers::pi_v<float> / output.counts_per_turn;
         wheel.out.angle += turned;

@@ -62,7 +62,7 @@ class PulseObservation:
 
 @dataclass(frozen=True)
 class OutputIdentification:
-    """Identified wheel side, forward spin polarity, and encoder polarity for one output."""
+    """Identified wheel side, forward spin polarity, and encoder binding for one output."""
 
     output_index: int
     side: str
@@ -73,6 +73,95 @@ class OutputIdentification:
     dv_x: float
     delta_yaw: float
     enc_delta: float
+    mot_enc_ch: int | None = None
+
+
+@dataclass(frozen=True)
+class SelectedEncoder:
+    """Encoder channel detected from motion during a motor output pulse."""
+
+    slot_index: int
+    hw_channel: int
+    prev_enc_rev: int
+    fwd_delta: float
+    rev_delta: float | None = None
+
+
+def select_active_encoder(
+    output_index: int,
+    fwd_deltas: Sequence[float],
+    *,
+    rev_deltas: Sequence[float] | None = None,
+    initial_enc_channels: Sequence[int] | None = None,
+    initial_enc_revs: Sequence[int] | None = None,
+    min_enc_delta: float = DEFAULT_MIN_ENC_DELTA,
+) -> SelectedEncoder:
+    """Selects the hardware encoder channel that moved most during an output pulse.
+
+    Reads all available wheel_encoders slots so motor outputs can be dynamically
+    bound to their physical encoder channel even when motor and encoder cables
+    are wired to different board indices.
+    """
+    n = len(fwd_deltas)
+    if n == 0:
+        raise MotorIdError("no_encoder_motion", f"Output {output_index}: no encoder telemetry available")
+    if rev_deltas is not None and len(rev_deltas) != n:
+        raise MotorIdError("no_encoder_motion", f"Output {output_index}: mismatched encoder slot counts")
+
+    channels = (
+        [int(c) for c in initial_enc_channels]
+        if initial_enc_channels is not None
+        else [i + 1 for i in range(n)]
+    )
+    revs = (
+        [int(r) for r in initial_enc_revs]
+        if initial_enc_revs is not None
+        else [0 for _ in range(n)]
+    )
+
+    if rev_deltas is None:
+        best_slot = max(range(n), key=lambda i: abs(fwd_deltas[i]))
+        best_fwd = float(fwd_deltas[best_slot])
+        if abs(best_fwd) < min_enc_delta:
+            raise MotorIdError(
+                "no_encoder_motion",
+                f"Output {output_index}: largest encoder delta {best_fwd:.4f} rad "
+                f"(ch {channels[best_slot]}) below threshold {min_enc_delta:.4f} rad",
+            )
+        return SelectedEncoder(
+            slot_index=best_slot,
+            hw_channel=channels[best_slot],
+            prev_enc_rev=revs[best_slot],
+            fwd_delta=best_fwd,
+            rev_delta=None,
+        )
+
+    # Prefer channels that actually reversed direction on the return pulse; fall
+    # back to the largest-motion channel so the caller reports a clear disagreement.
+    reversing_slots = [
+        i
+        for i in range(n)
+        if abs(fwd_deltas[i]) >= min_enc_delta
+        and abs(rev_deltas[i]) >= min_enc_delta
+        and fwd_deltas[i] * rev_deltas[i] < 0.0
+    ]
+    candidates = reversing_slots if reversing_slots else list(range(n))
+    best_slot = max(candidates, key=lambda i: abs(fwd_deltas[i]) + abs(rev_deltas[i]))
+    best_fwd = float(fwd_deltas[best_slot])
+    best_rev = float(rev_deltas[best_slot])
+    if abs(best_fwd) < min_enc_delta or abs(best_rev) < min_enc_delta:
+        raise MotorIdError(
+            "no_encoder_motion",
+            f"Output {output_index}: encoder delta too small on ch {channels[best_slot]} "
+            f"(fwd={best_fwd:.4f}, rev={best_rev:.4f}, min={min_enc_delta:.4f})",
+        )
+    return SelectedEncoder(
+        slot_index=best_slot,
+        hw_channel=channels[best_slot],
+        prev_enc_rev=revs[best_slot],
+        fwd_delta=best_fwd,
+        rev_delta=best_rev,
+    )
 
 
 def estimate_stationary_baseline(
@@ -186,6 +275,7 @@ def solve_single_output_pulse(
     rev: PulseObservation,
     *,
     prev_enc_rev: int = 0,
+    mot_enc_ch: int | None = None,
     min_confidence: float = DEFAULT_MIN_CONFIDENCE,
     min_enc_delta: float = DEFAULT_MIN_ENC_DELTA,
 ) -> OutputIdentification:
@@ -248,6 +338,7 @@ def solve_single_output_pulse(
         dv_x=fwd.dv_x,
         delta_yaw=fwd.delta_yaw,
         enc_delta=fwd.enc_delta,
+        mot_enc_ch=mot_enc_ch if mot_enc_ch is not None else output_index,
     )
 
 
@@ -258,9 +349,10 @@ def solve_bench_output(
     enc_delta: float,
     *,
     prev_enc_rev: int = 0,
+    mot_enc_ch: int | None = None,
     min_enc_delta: float = DEFAULT_MIN_ENC_DELTA,
 ) -> OutputIdentification:
-    """Solves MOTn_REV and MOTn_ENC_REV in Bench Calibration from operator-confirmed (side, spin)."""
+    """Solves MOTn_REV, MOTn_ENC_REV, and MOTn_ENC_CH in Bench Calibration."""
     side = operator_side.strip().lower()
     if side not in ("left", "right"):
         raise MotorIdError("invalid_assignment", f"Invalid side '{operator_side}'; expected 'left' or 'right'")
@@ -285,6 +377,7 @@ def solve_bench_output(
         dv_x=0.0,
         delta_yaw=0.0,
         enc_delta=float(enc_delta),
+        mot_enc_ch=mot_enc_ch if mot_enc_ch is not None else output_index,
     )
 
 
@@ -295,7 +388,7 @@ def solve_motor_assignment(
     front_left: int | None = None,
     front_right: int | None = None,
 ) -> dict[str, int]:
-    """Maps identified outputs to WHL_*_OUT, MOTn_REV, and MOTn_ENC_REV parameters."""
+    """Maps identified outputs to WHL_*_OUT, MOTn_REV, MOTn_ENC_REV, and MOTn_ENC_CH."""
     if frame_type not in (FRAME_DIFF_2WD, FRAME_SKID_4WD):
         raise MotorIdError("invalid_frame_type", f"Unsupported FRAME_TYPE={frame_type}")
 
@@ -309,6 +402,17 @@ def solve_motor_assignment(
             f"FRAME_TYPE={frame_type} requires {expected_per_side} left and {expected_per_side} right outputs, "
             f"got left={lefts}, right={rights}",
         )
+
+    seen_enc_channels: dict[int, int] = {}
+    for ident in outputs:
+        enc_ch = ident.mot_enc_ch if ident.mot_enc_ch is not None else ident.output_index
+        if enc_ch in seen_enc_channels:
+            raise MotorIdError(
+                "duplicate_encoder_channel",
+                f"Outputs {seen_enc_channels[enc_ch]} and {ident.output_index} both bound to "
+                f"encoder channel {enc_ch}",
+            )
+        seen_enc_channels[enc_ch] = ident.output_index
 
     proposed: dict[str, int] = {}
     if frame_type == FRAME_DIFF_2WD:
@@ -329,7 +433,9 @@ def solve_motor_assignment(
         proposed["WHL_REAR_R_OUT"] = rr
 
     for ident in outputs:
+        enc_ch = ident.mot_enc_ch if ident.mot_enc_ch is not None else ident.output_index
         proposed[f"MOT{ident.output_index}_REV"] = ident.mot_rev
         proposed[f"MOT{ident.output_index}_ENC_REV"] = ident.mot_enc_rev
+        proposed[f"MOT{ident.output_index}_ENC_CH"] = enc_ch
 
     return proposed

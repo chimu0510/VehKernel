@@ -30,8 +30,9 @@ namespace vk::actuators {
 inline constexpr std::size_t max_outputs = 4;
 
 struct OutputSettings {
-    bool reversed = false;          // MOTn_REV
-    bool encoder_reversed = false;  // MOTn_ENC_REV
+    bool reversed = false;             // MOTn_REV
+    bool encoder_reversed = false;     // MOTn_ENC_REV
+    std::uint8_t encoder_channel = 0;  // MOTn_ENC_CH (1..4; 0 = default own channel)
     float counts_per_turn = 20000.0F;  // MOTn_CPR
 };
 
@@ -80,6 +81,7 @@ private:
         Output out;
         float integral = 0.0F;
         std::uint16_t last_count = 0;
+        std::uint8_t last_encoder_channel = 0;
         bool primed = false;
     };
 

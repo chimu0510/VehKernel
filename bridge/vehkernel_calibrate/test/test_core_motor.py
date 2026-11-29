@@ -19,6 +19,7 @@ from vehkernel_calibrate.core.math_motor import (
     PulseWindowSample,
     estimate_stationary_baseline,
     integrate_pulse,
+    select_active_encoder,
     solve_bench_output,
     solve_motor_assignment,
     solve_single_output_pulse,
@@ -252,6 +253,7 @@ class _MockMotorTransport:
         swapped_2wd: bool = False,
         reversed_motors: set[int] | None = None,
         reversed_encoders: set[int] | None = None,
+        encoder_wiring: dict[int, int] | None = None,
         weak_imu: bool = False,
         mag_valid: bool = False,
     ) -> None:
@@ -272,6 +274,10 @@ class _MockMotorTransport:
             "MOT2_ENC_REV": 0,
             "MOT3_ENC_REV": 0,
             "MOT4_ENC_REV": 0,
+            "MOT1_ENC_CH": 1,
+            "MOT2_ENC_CH": 2,
+            "MOT3_ENC_CH": 3,
+            "MOT4_ENC_CH": 4,
             "CAL_GYR_XOFF": 0.0,
             "CAL_GYR_YOFF": 0.0,
             "CAL_GYR_ZOFF": 0.0,
@@ -320,6 +326,7 @@ class _MockMotorTransport:
         self.swapped_2wd = swapped_2wd
         self.reversed_motors = reversed_motors or set()
         self.reversed_encoders = reversed_encoders or set()
+        self.encoder_wiring = encoder_wiring or {}
         self.weak_imu = weak_imu
         self.mode = "STANDBY"
         self.armed = False
@@ -329,7 +336,7 @@ class _MockMotorTransport:
             "wheel_encoders": [],
             "vehicle_status": [],
         }
-        self.angles = [0.0, 0.0, 0.0, 0.0]
+        self.hw_angles = [0.0, 0.0, 0.0, 0.0]
         self._active_ax = 0.0
         self._active_wz = 0.0
 
@@ -353,6 +360,9 @@ class _MockMotorTransport:
 
     def arm(self, armed: bool) -> None:
         self.armed = armed
+        if not armed:
+            self._active_ax = 0.0
+            self._active_wz = 0.0
         self.arm_history.append(armed)
         for cb in self.callbacks["vehicle_status"]:
             cb(_FakeStatusMsg(armed=armed))
@@ -360,7 +370,6 @@ class _MockMotorTransport:
     def send_actuator_pulse(self, output_index: int, duty: float, duration_ms: int) -> None:
         assert self.mode == "TEST"
         assert self.armed
-        idx = output_index - 1
         # Determine physical side
         if self.swapped_2wd:
             side = "right" if output_index == 1 else "left"
@@ -370,8 +379,9 @@ class _MockMotorTransport:
         duty_sign = 1.0 if duty >= 0 else -1.0
         phys_spin = duty_sign * motor_sign
 
-        enc_sign = -1.0 if output_index in self.reversed_encoders else 1.0
-        self.angles[idx] += 0.6 * phys_spin * enc_sign
+        hw_enc_ch = self.encoder_wiring.get(output_index, output_index)
+        enc_sign = -1.0 if hw_enc_ch in self.reversed_encoders else 1.0
+        self.hw_angles[hw_enc_ch - 1] += 0.6 * phys_spin * enc_sign
 
         if self.weak_imu:
             self._active_ax = 0.0
@@ -384,8 +394,13 @@ class _MockMotorTransport:
         pass
 
     def poll(self, timeout_s: float = 0.05) -> None:
+        mapped = []
+        for slot in range(4):
+            ch = int(self.params.get(f"MOT{slot + 1}_ENC_CH", slot + 1))
+            rev = -1.0 if int(self.params.get(f"MOT{slot + 1}_ENC_REV", 0)) else 1.0
+            mapped.append(self.hw_angles[ch - 1] * rev)
         for cb in self.callbacks["wheel_encoders"]:
-            cb(_FakeEncoderMsg(angle=tuple(self.angles)))
+            cb(_FakeEncoderMsg(angle=tuple(mapped)))
         for cb in self.callbacks["imu"]:
             cb(_FakeImuMsg(accel=(self._active_ax, 0.0, -9.80665), gyro=(0.0, 0.0, self._active_wz)))
 
@@ -421,8 +436,10 @@ def test_session_bench_mode_and_mag_warning() -> None:
         "WHL_RIGHT_OUT": 2,
         "MOT1_REV": 0,
         "MOT1_ENC_REV": 1,
+        "MOT1_ENC_CH": 1,
         "MOT2_REV": 1,
         "MOT2_ENC_REV": 0,
+        "MOT2_ENC_CH": 2,
     }
     # Zero MCU writes before CommitResult
     assert transport.params["CAL_MOT_FP"] == 0
@@ -463,3 +480,74 @@ def test_session_floor_fallback_to_bench_on_low_confidence() -> None:
     # Switch to bench mode cleanly
     evs2 = session.dispatch(ConfirmPrompt("motor_id", prompts[0].prompt_id, "bench"))
     assert any(isinstance(e, PromptUser) and e.prompt_id == "bench_confirm_1" for e in evs2)
+
+
+def test_select_active_encoder_and_duplicate_rejection() -> None:
+    # Output 1 causes encoder slot 1 (hw ch 2) to move forward/back while slot 0 barely drifts.
+    sel = select_active_encoder(
+        1,
+        fwd_deltas=[-0.05, 0.85, 0.0, 0.0],
+        rev_deltas=[-0.03, -0.82, 0.0, 0.0],
+        initial_enc_channels=[1, 2, 3, 4],
+        initial_enc_revs=[0, 1, 0, 0],
+    )
+    assert sel.hw_channel == 2
+    assert sel.prev_enc_rev == 1
+    assert sel.fwd_delta == pytest.approx(0.85)
+    assert sel.rev_delta == pytest.approx(-0.82)
+
+    dup = [
+        OutputIdentification(1, "left", 1, 0, 0, 10.0, 0.3, 0.2, 0.5, mot_enc_ch=2),
+        OutputIdentification(2, "right", 1, 0, 0, 10.0, 0.3, -0.2, 0.5, mot_enc_ch=2),
+    ]
+    with pytest.raises(MotorIdError) as exc:
+        solve_motor_assignment(FRAME_DIFF_2WD, dup)
+    assert exc.value.code == "duplicate_encoder_channel"
+
+
+def test_session_floor_cross_wired_encoders_and_idempotent_recal() -> None:
+    # Physical setup: output 1 drives RIGHT wheel with hardware encoder 2 (reversed),
+    # output 2 drives LEFT wheel with hardware encoder 1 (normal).
+    transport = _MockMotorTransport(
+        swapped_2wd=True,
+        reversed_motors={1},
+        reversed_encoders={2},
+        encoder_wiring={1: 2, 2: 1},
+        mag_valid=True,
+    )
+    session = CalibrationSession(transport)
+    register_motor_routines(session)
+    session.sync()
+
+    opts = {
+        "mode": "floor",
+        "duration_ms": 50,
+        "coastdown_s": 0.02,
+        "inter_gap_s": 0.0,
+        "baseline_samples": 10,
+    }
+    evs = session.dispatch(StartStep("motor_id", options=opts))
+    previews = [e for e in evs if isinstance(e, PreviewResult)]
+    assert len(previews) == 1
+    expected = {
+        "WHL_LEFT_OUT": 2,
+        "WHL_RIGHT_OUT": 1,
+        "MOT1_REV": 1,
+        "MOT1_ENC_REV": 1,
+        "MOT1_ENC_CH": 2,
+        "MOT2_REV": 0,
+        "MOT2_ENC_REV": 0,
+        "MOT2_ENC_CH": 1,
+    }
+    assert previews[0].proposed_params == expected
+    session.dispatch(CommitResult("motor_id"))
+    assert transport.params["MOT1_ENC_CH"] == 2
+    assert transport.params["MOT2_ENC_CH"] == 1
+    assert transport.params["MOT1_ENC_REV"] == 1
+    assert transport.params["MOT2_ENC_REV"] == 0
+
+    # Re-running motor_id with MOT1_ENC_CH=2, MOT2_ENC_CH=1 active must be 100% idempotent.
+    evs2 = session.dispatch(StartStep("motor_id", options=opts))
+    previews2 = [e for e in evs2 if isinstance(e, PreviewResult)]
+    assert len(previews2) == 1
+    assert previews2[0].proposed_params == expected

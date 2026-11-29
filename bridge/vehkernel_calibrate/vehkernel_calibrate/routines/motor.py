@@ -27,6 +27,7 @@ from ..core.math_motor import (
     StationaryBaseline,
     estimate_stationary_baseline,
     integrate_pulse,
+    select_active_encoder,
     solve_bench_output,
     solve_motor_assignment,
     solve_single_output_pulse,
@@ -160,6 +161,8 @@ class MotorIdRunner:
         self._identifications: list[OutputIdentification] = []
         self._bench_idx: int = 0
         self._bench_enc_delta: float = 0.0
+        self._bench_enc_ch: int = 1
+        self._bench_prev_enc_rev: int = 0
         self._mag_warning: str = ""
 
     def _check_mag_recommendation(self) -> str:
@@ -247,17 +250,24 @@ class MotorIdRunner:
         if self._mag_warning:
             events.append(ProgressUpdate(step_id=ctx.step_id, progress=0.05, message=self._mag_warning.strip()))
 
-        duty = min(0.25, max(0.05, abs(float(self._options.get("duty", 0.22)))))
-        duration_ms = min(600, max(50, int(self._options.get("duration_ms", 250))))
-        coastdown_s = float(self._options.get("coastdown_s", 0.12))
-        inter_gap_s = float(self._options.get("inter_gap_s", 0.12))
+        duty = min(0.25, max(0.05, abs(float(self._options.get("duty", 0.16)))))
+        duration_ms = min(600, max(50, int(self._options.get("duration_ms", 300))))
+        coastdown_s = float(self._options.get("coastdown_s", 0.25))
+        inter_gap_s = float(self._options.get("inter_gap_s", 0.15))
         baseline_count = int(self._options.get("baseline_samples", 30))
         min_confidence = float(self._options.get("min_confidence", DEFAULT_MIN_CONFIDENCE))
         min_enc_delta = float(self._options.get("min_enc_delta", DEFAULT_MIN_ENC_DELTA))
 
         try:
             self._transport.set_mode("TEST")
-            self._collector.wait_encoders(timeout_s=2.0)
+            first_encs = self._collector.wait_encoders(timeout_s=2.0)
+            enc_count = len(first_encs)
+            initial_enc_channels = [
+                int(ctx.initial_params.get(f"MOT{slot + 1}_ENC_CH", slot + 1)) for slot in range(enc_count)
+            ]
+            initial_enc_revs = [
+                int(ctx.initial_params.get(f"MOT{slot + 1}_ENC_REV", 0)) for slot in range(enc_count)
+            ]
             stat_samples = self._collector.collect_stationary(baseline_count, timeout_s=5.0)
             baseline: StationaryBaseline = estimate_stationary_baseline(stat_samples)
 
@@ -272,35 +282,46 @@ class MotorIdRunner:
                 if self._collector.armed is False:
                     self._transport.arm(True)
 
-                start_enc = self._collector.wait_encoders(timeout_s=1.0)[out_idx - 1]
+                start_encs = self._collector.wait_encoders(timeout_s=1.0)
                 self._transport.send_actuator_pulse(out_idx, duty, duration_ms)
                 fwd_samples = self._collector.record_window(window_s)
-                mid_enc = self._collector.wait_encoders(timeout_s=1.0)[out_idx - 1]
-                fwd_enc_delta = mid_enc - start_enc
+                mid_encs = self._collector.wait_encoders(timeout_s=1.0)
+                fwd_deltas = [mid_encs[j] - start_encs[j] for j in range(enc_count)]
 
+                if self._collector.armed is False:
+                    self._transport.arm(True)
                 self._transport.send_actuator_pulse(out_idx, -duty, duration_ms)
                 rev_samples = self._collector.record_window(window_s)
-                end_enc = self._collector.wait_encoders(timeout_s=1.0)[out_idx - 1]
-                rev_enc_delta = end_enc - mid_enc
+                end_encs = self._collector.wait_encoders(timeout_s=1.0)
+                rev_deltas = [end_encs[j] - mid_encs[j] for j in range(enc_count)]
+
+                selected = select_active_encoder(
+                    out_idx,
+                    fwd_deltas,
+                    rev_deltas=rev_deltas,
+                    initial_enc_channels=initial_enc_channels,
+                    initial_enc_revs=initial_enc_revs,
+                    min_enc_delta=min_enc_delta,
+                )
 
                 fwd_obs = integrate_pulse(
                     fwd_samples,
                     baseline,
-                    fwd_enc_delta,
+                    selected.fwd_delta,
                     active_duration_s=pulse_s,
                 )
                 rev_obs = integrate_pulse(
                     rev_samples,
                     baseline,
-                    rev_enc_delta,
+                    selected.rev_delta if selected.rev_delta is not None else 0.0,
                     active_duration_s=pulse_s,
                 )
-                prev_enc_rev = int(ctx.initial_params.get(f"MOT{out_idx}_ENC_REV", 0))
                 ident = solve_single_output_pulse(
                     out_idx,
                     fwd_obs,
                     rev_obs,
-                    prev_enc_rev=prev_enc_rev,
+                    prev_enc_rev=selected.prev_enc_rev,
+                    mot_enc_ch=selected.hw_channel,
                     min_confidence=min_confidence,
                     min_enc_delta=min_enc_delta,
                 )
@@ -311,7 +332,8 @@ class MotorIdRunner:
                         progress=0.15 + 0.75 * ((i + 1) / len(self._outputs)),
                         message=(
                             f"Output {out_idx}: side={ident.side}, MOT{out_idx}_REV={ident.mot_rev}, "
-                            f"MOT{out_idx}_ENC_REV={ident.mot_enc_rev} (conf={ident.confidence:.1f})"
+                            f"MOT{out_idx}_ENC_CH={ident.mot_enc_ch}, MOT{out_idx}_ENC_REV={ident.mot_enc_rev} "
+                            f"(conf={ident.confidence:.1f})"
                         ),
                     )
                 )
@@ -349,18 +371,42 @@ class MotorIdRunner:
 
     def _pulse_next_bench_output(self, ctx: StepContext) -> list[SessionEvent]:
         out_idx = self._outputs[self._bench_idx]
-        duty = min(0.25, max(0.05, abs(float(self._options.get("duty", 0.20)))))
-        duration_ms = min(600, max(50, int(self._options.get("duration_ms", 250))))
-        window_s = duration_ms / 1000.0 + float(self._options.get("coastdown_s", 0.12))
+        duty = min(0.25, max(0.05, abs(float(self._options.get("duty", 0.16)))))
+        duration_ms = min(600, max(50, int(self._options.get("duration_ms", 300))))
+        window_s = duration_ms / 1000.0 + float(self._options.get("coastdown_s", 0.20))
+        min_enc_delta = float(self._options.get("min_enc_delta", DEFAULT_MIN_ENC_DELTA))
 
         try:
             self._transport.set_mode("TEST")
-            start_enc = self._collector.wait_encoders(timeout_s=2.0)[out_idx - 1]
+            start_encs = self._collector.wait_encoders(timeout_s=2.0)
+            enc_count = len(start_encs)
+            initial_enc_channels = [
+                int(ctx.initial_params.get(f"MOT{slot + 1}_ENC_CH", slot + 1)) for slot in range(enc_count)
+            ]
+            initial_enc_revs = [
+                int(ctx.initial_params.get(f"MOT{slot + 1}_ENC_REV", 0)) for slot in range(enc_count)
+            ]
             self._transport.arm(True)
             self._transport.send_actuator_pulse(out_idx, duty, duration_ms)
             self._collector.poll_for(window_s)
-            end_enc = self._collector.wait_encoders(timeout_s=1.0)[out_idx - 1]
-            self._bench_enc_delta = end_enc - start_enc
+            end_encs = self._collector.wait_encoders(timeout_s=1.0)
+            deltas = [end_encs[j] - start_encs[j] for j in range(enc_count)]
+            try:
+                selected = select_active_encoder(
+                    out_idx,
+                    deltas,
+                    initial_enc_channels=initial_enc_channels,
+                    initial_enc_revs=initial_enc_revs,
+                    min_enc_delta=min_enc_delta,
+                )
+                self._bench_enc_delta = selected.fwd_delta
+                self._bench_enc_ch = selected.hw_channel
+                self._bench_prev_enc_rev = selected.prev_enc_rev
+            except MotorIdError:
+                best_slot = max(range(enc_count), key=lambda j: abs(deltas[j])) if enc_count else 0
+                self._bench_enc_delta = deltas[best_slot] if enc_count else 0.0
+                self._bench_enc_ch = initial_enc_channels[best_slot] if enc_count else out_idx
+                self._bench_prev_enc_rev = initial_enc_revs[best_slot] if enc_count else 0
         except (TimeoutError, RuntimeError, ValueError) as exc:
             return [Error(step_id=ctx.step_id, code="transport_error", message=str(exc))]
         finally:
@@ -377,7 +423,8 @@ class MotorIdRunner:
                 prompt_id=prompt_id,
                 message=(
                     f"[{self._bench_idx + 1}/{len(self._outputs)}] Pulsed output {out_idx} "
-                    f"(enc_delta={self._bench_enc_delta:.3f} rad). Confirm wheel side and spin direction:"
+                    f"(encoder ch {self._bench_enc_ch}: delta={self._bench_enc_delta:+.3f} rad). "
+                    "Confirm wheel side and spin direction:"
                 ),
                 options=("left_fwd", "left_rev", "right_fwd", "right_rev", "cancel"),
             )
@@ -400,7 +447,6 @@ class MotorIdRunner:
             ]
         side, spin = mapping[resp]
         out_idx = self._outputs[self._bench_idx]
-        prev_enc_rev = int(ctx.initial_params.get(f"MOT{out_idx}_ENC_REV", 0))
         min_enc_delta = float(self._options.get("min_enc_delta", DEFAULT_MIN_ENC_DELTA))
         try:
             ident = solve_bench_output(
@@ -408,7 +454,8 @@ class MotorIdRunner:
                 side,
                 spin,
                 self._bench_enc_delta,
-                prev_enc_rev=prev_enc_rev,
+                prev_enc_rev=self._bench_prev_enc_rev,
+                mot_enc_ch=self._bench_enc_ch,
                 min_enc_delta=min_enc_delta,
             )
         except MotorIdError as exc:

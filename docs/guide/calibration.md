@@ -24,7 +24,7 @@ Vehkernel splits calibration between the MCU and the companion/host computer:
 | **L1** | `mag_3d` | Assisted (3D rotation) | `board_orientation` | `CAL_MAG_{X,Y,Z}{OFF,SCALE}`, `CAL_MAG_FP` |
 | **L1** | `radio_rc` | Assisted (stick sweep) | None | `RC{1..4}_{MIN,TRIM,MAX,REV}`, `RC_MAP_*`, `CAL_RC_FP` |
 | **L2** | `board_alignment` | Assisted (level + nose-down >= 30 deg) | `accel_6face` | `SENS_TRIM_{ROLL,PITCH,YAW}`, `CAL_TRIM_FP` |
-| **L2** | `motor_id` | Floor Auto-ID or Bench | `board_orientation`, `frame_geometry`, `gyro_bias`, `accel_6face`, `board_alignment` | `WHL_*_OUT`, `MOTn_REV`, `MOTn_ENC_REV`, `CAL_MOT_FP` |
+| **L2** | `motor_id` | Floor Auto-ID or Bench | `board_orientation`, `frame_geometry`, `gyro_bias`, `accel_6face`, `board_alignment` | `WHL_*_OUT`, `MOTn_REV`, `MOTn_ENC_CH`, `MOTn_ENC_REV`, `CAL_MOT_FP` |
 | **L3** | `rgbd_tilt_height` | Auto (RANSAC floor plane) | `board_alignment` | Camera `roll`, `pitch`, `z` in user vehicle profile |
 | **L3** | `lidar_orientation` | Semi-auto (spin + 0.5 m forward) | `gyro_bias`, `motor_id` | LiDAR `roll` (0 vs 180) and `yaw` in user vehicle profile |
 | **L3** | `rgbd_yaw` | Auto / Assisted (wall alignment) | `rgbd_tilt_height`, `lidar_orientation` | Camera `yaw` in user vehicle profile |
@@ -35,11 +35,11 @@ Vehkernel splits calibration between the MCU and the companion/host computer:
 
 - **Floor Auto-Identification**:
   - Use on a flat, clear floor with at least 1 m of free space.
-  - Sends a gentle forward/return pulse to each output and uses calibrated IMU `a_x` and `omega_z` (and optional 2D LiDAR scan matching) to identify wheel side, motor polarity (`MOTn_REV`), and encoder polarity (`MOTn_ENC_REV`).
+  - Sends a gentle forward/return pulse to each output and uses calibrated IMU `a_x` and `omega_z` (and optional 2D LiDAR scan matching) to identify wheel side, motor polarity (`MOTn_REV`), dynamic hardware encoder channel binding (`MOTn_ENC_CH`), and encoder polarity (`MOTn_ENC_REV`).
   - If floor traction is uneven or the IMU signal-to-noise ratio falls below the confidence gate, `motor_id` refuses to commit and offers Bench Calibration.
 - **Bench Calibration**:
   - Use with wheels lifted safely off the ground.
-  - Pulses each output gently while the operator confirms which side spun and in which direction; encoder presence and `MOTn_ENC_REV` are verified automatically.
+  - Pulses each output gently while the operator confirms which side spun and in which direction; encoder channel binding (`MOTn_ENC_CH`) and polarity (`MOTn_ENC_REV`) are detected automatically from encoder motion.
 
 ## Arming Checks (`COM_ARM_CHECK`)
 
