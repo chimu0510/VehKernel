@@ -842,11 +842,19 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return merged
 
 
-def _build_observation_layers(sensors: tuple[SensorSpec, ...]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _build_observation_layers(
+    sensors: tuple[SensorSpec, ...],
+    base_height: float,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     obstacle_sources: dict[str, Any] = {}
     obstacle_names: list[str] = []
     voxel_sources: dict[str, Any] = {}
     voxel_names: list[str] = []
+
+    # base_link sits at z = 0 in odom/map, so the floor is at z = -base_height.
+    # Start the 3D voxel band 6 cm above the floor to catch low obstacles without marking the floor.
+    voxel_min_z = round(-base_height + 0.06, 3)
+    voxel_max_z = round(voxel_min_z + 0.96, 3)
 
     for sensor in sensors:
         if "obstacle" not in sensor.roles:
@@ -859,6 +867,10 @@ def _build_observation_layers(sensors: tuple[SensorSpec, ...]) -> tuple[dict[str
                 "data_type": "LaserScan",
                 "clearing": True,
                 "marking": True,
+                "min_obstacle_height": -0.5,
+                "max_obstacle_height": 2.0,
+                "obstacle_max_range": 4.0,
+                "raytrace_max_range": 5.0,
                 "qos_profile": "sensor_data",
                 "reliability": "best_effort",
             }
@@ -869,6 +881,10 @@ def _build_observation_layers(sensors: tuple[SensorSpec, ...]) -> tuple[dict[str
                 "data_type": "PointCloud2",
                 "clearing": True,
                 "marking": True,
+                "min_obstacle_height": voxel_min_z,
+                "max_obstacle_height": voxel_max_z,
+                "obstacle_max_range": 3.0,
+                "raytrace_max_range": 3.5,
                 "qos_profile": "sensor_data",
                 "reliability": "best_effort",
             }
@@ -880,6 +896,8 @@ def _build_observation_layers(sensors: tuple[SensorSpec, ...]) -> tuple[dict[str
     }
     voxel_layer: dict[str, Any] = {
         "enabled": bool(voxel_names),
+        "origin_z": voxel_min_z,
+        "max_obstacle_height": voxel_max_z,
         "observation_sources": " ".join(voxel_names),
         **voxel_sources,
     }
@@ -897,7 +915,7 @@ def generate_nav2_overlay(
     else:
         footprint_params = {"robot_radius": profile.footprint.radius}
 
-    obstacle_layer, voxel_layer = _build_observation_layers(profile.sensors)
+    obstacle_layer, voxel_layer = _build_observation_layers(profile.sensors, profile.footprint.base_height)
     costmap_common = {
         **footprint_params,
         "obstacle_layer": obstacle_layer,
