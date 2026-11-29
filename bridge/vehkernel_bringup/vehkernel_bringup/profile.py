@@ -911,15 +911,28 @@ def generate_nav2_overlay(
     """Generate the Nav2 parameter overlay dictionary from a validated profile."""
     if profile.footprint.polygon is not None:
         pts_str = ", ".join(f"[{x:g}, {y:g}]" for x, y in profile.footprint.polygon)
-        footprint_params: dict[str, Any] = {"footprint": f"[{pts_str}]"}
+        local_footprint_params: dict[str, Any] = {"footprint": f"[{pts_str}]"}
+        # NavfnPlanner is a circular 2D planner that only enforces the inscribed radius.
+        # An axle-centered asymmetric polygon (e.g. front-drive axle with short nose) has a tiny
+        # inscribed radius, causing paths to hug walls and trip RPP's full-polygon collision check.
+        # Give global_costmap a circular radius matching half-width + small margin so global paths
+        # stay centered in corridors while local_costmap still enforces the exact polygon.
+        half_width = max(abs(y) for _, y in profile.footprint.polygon)
+        global_footprint_params: dict[str, Any] = {"robot_radius": round(half_width + 0.03, 3)}
     else:
-        footprint_params = {"robot_radius": profile.footprint.radius}
+        local_footprint_params = {"robot_radius": profile.footprint.radius}
+        global_footprint_params = {"robot_radius": profile.footprint.radius}
 
     obstacle_layer, voxel_layer = _build_observation_layers(profile.sensors, profile.footprint.base_height)
-    costmap_common = {
-        **footprint_params,
+    local_costmap_params = {
+        **local_footprint_params,
         "obstacle_layer": obstacle_layer,
         "voxel_layer": voxel_layer,
+    }
+    global_costmap_params = {
+        **global_footprint_params,
+        "obstacle_layer": copy.deepcopy(obstacle_layer),
+        "voxel_layer": copy.deepcopy(voxel_layer),
     }
 
     lim = profile.limits
@@ -951,12 +964,12 @@ def generate_nav2_overlay(
         },
         "local_costmap": {
             "local_costmap": {
-                "ros__parameters": copy.deepcopy(costmap_common),
+                "ros__parameters": local_costmap_params,
             }
         },
         "global_costmap": {
             "global_costmap": {
-                "ros__parameters": copy.deepcopy(costmap_common),
+                "ros__parameters": global_costmap_params,
             }
         },
     }
