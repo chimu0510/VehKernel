@@ -446,7 +446,7 @@ def test_mppi_overlay_configures_limits_and_footprint_critic(tmp_path: Path) -> 
     assert fp_ctrl["vx_min"] == pytest.approx(-0.3)
     assert fp_ctrl["wz_max"] == pytest.approx(1.8)
     assert fp_ctrl["CostCritic"]["consider_footprint"] is True
-    assert local_p["footprint_padding"] == pytest.approx(0.02)
+    assert local_p["footprint_padding"] == pytest.approx(0.01)
     assert "robot_radius" in global_p
 
     circ_text = _base_profile_text().replace(

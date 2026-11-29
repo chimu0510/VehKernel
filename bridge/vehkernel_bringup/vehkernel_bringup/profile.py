@@ -916,7 +916,7 @@ def generate_nav2_overlay(
         pts_str = ", ".join(f"[{x:g}, {y:g}]" for x, y in profile.footprint.polygon)
         local_footprint_params: dict[str, Any] = {
             "footprint": f"[{pts_str}]",
-            "footprint_padding": 0.02,
+            "footprint_padding": 0.01,
         }
         # NavfnPlanner is a circular 2D planner that only enforces the inscribed radius.
         # An axle-centered asymmetric polygon (e.g. front-drive axle with short nose) has a tiny
