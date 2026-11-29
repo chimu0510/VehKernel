@@ -149,6 +149,11 @@ def build_merged_nav2_params_file(
     with base_path.open("r", encoding="utf-8") as fh:
         base_params = yaml.safe_load(fh) or {}
 
+    bt_xml = package_share_dir() / "params" / "navigate_to_pose.xml"
+    if bt_xml.is_file():
+        bt_params = base_params.setdefault("bt_navigator", {}).setdefault("ros__parameters", {})
+        bt_params.setdefault("default_nav_to_pose_bt_xml", str(bt_xml))
+
     user_overrides: dict[str, Any] | None = None
     if user_params_file.strip():
         user_path = Path(user_params_file).expanduser().resolve()

@@ -914,17 +914,22 @@ def generate_nav2_overlay(
     """Generate the Nav2 parameter overlay dictionary from a validated profile."""
     if profile.footprint.polygon is not None:
         pts_str = ", ".join(f"[{x:g}, {y:g}]" for x, y in profile.footprint.polygon)
+        # FootprintCollisionChecker evaluates the full polygon boundary against
+        # >= INSCRIBED_INFLATED_OBSTACLE (253). Keeping inflation_layer enabled on
+        # local_costmap paints 253 out to inscribed_radius around every lethal cell,
+        # which double-counts inscribed_radius on every edge of the polygon (inflating
+        # effective width by +2 * inscribed_radius) and stalls RPP / recovery behaviors
+        # in corridors wider than the robot. Use exact polygon + 1 cm footprint_padding
+        # on the 2.5 cm local_costmap while keeping inflation_layer enabled on global_costmap.
         local_footprint_params: dict[str, Any] = {
             "footprint": f"[{pts_str}]",
             "footprint_padding": 0.01,
+            "inflation_layer": {"enabled": False},
         }
         # NavfnPlanner is a circular 2D planner that only enforces robot_radius as its
-        # impassable inscribed radius. Using > half_width + margin can pinch narrow
-        # doorways (0.75-0.85 m) completely shut on the 5 cm global grid, while the tiny
-        # asymmetric polygon inscribed radius (e.g. 0.15 m) hugs walls. Using 0.8 * half_width
-        # keeps global paths open through tight doorways (with inflation_layer centering them)
-        # while local_costmap (2.5 cm) + MPPI CostCritic (consider_footprint: true) enforce
-        # the exact oriented polygon locally.
+        # impassable inscribed radius. Using 0.8 * half_width keeps narrow doorways
+        # (0.75-0.85 m) open on the 5 cm global grid (with inflation_layer centering the
+        # path) while local_costmap enforces the exact oriented polygon locally.
         half_width = max(abs(y) for _, y in profile.footprint.polygon)
         global_footprint_params: dict[str, Any] = {"robot_radius": round(half_width * 0.8, 3)}
     else:
@@ -950,16 +955,9 @@ def generate_nav2_overlay(
                 "controller_frequency": 20.0,
                 "enable_stamped_cmd_vel": True,
                 "FollowPath": {
-                    "vx_max": lim.max_vel_x,
-                    "vx_min": lim.min_vel_x,
-                    "vy_max": lim.max_vel_y,
-                    "wz_max": lim.max_vel_theta,
-                    "ax_max": lim.acc_lim_x,
-                    "ax_min": lim.decel_lim_x,
-                    "az_max": lim.acc_lim_theta,
-                    "CostCritic": {
-                        "consider_footprint": profile.footprint.polygon is not None,
-                    },
+                    "desired_linear_vel": lim.max_vel_x,
+                    "rotate_to_heading_angular_vel": lim.max_vel_theta,
+                    "max_angular_accel": lim.acc_lim_theta,
                 },
             }
         },
