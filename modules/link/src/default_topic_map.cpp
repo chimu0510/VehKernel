@@ -4,6 +4,7 @@
 #include <vk/core/static_instance.hpp>
 
 #include <vk/msg/actuator_outputs.hpp>
+#include <vk/msg/actuator_pulse.hpp>
 #include <vk/msg/actuator_setpoint.hpp>
 #include <vk/msg/allocation_status.hpp>
 #include <vk/msg/arming_checks.hpp>
@@ -79,6 +80,7 @@ struct DefaultStreams {
     TopicStreamOf<msg::VehicleLocalOdometry> odometry{MaxRate{50.0F}, 0};
     TopicStreamOf<msg::ManualControlInput> gamepad{MaxRate{50.0F}, 0};
     TopicStreamOf<msg::ActuatorSetpoint> setpoint{Inbound{.setpoint = true}, 0};
+    TopicStreamOf<msg::ActuatorPulse> pulse_setpoint{Inbound{.setpoint = true}, 0};
     TopicStreamOf<msg::BodyVelocitySetpoint> body_setpoint{Inbound{.setpoint = true}, 0};
     TopicStreamOf<msg::LocalMenu> menu{MaxRate{5.0F}, 0};  // with the local menu
     TopicStreamOf<msg::FirmwareInfo> firmware{status_rate, 0};
@@ -86,7 +88,7 @@ struct DefaultStreams {
     std::array<TopicStreamOf<msg::WorkItemStatus>, msg::WorkItemStatus::instances> work_items =
         make_status_streams<msg::WorkItemStatus>();
     std::array<TopicStreamOf<msg::LinkStatus>, msg::LinkStatus::instances> links = make_status_streams<msg::LinkStatus>();
-    std::array<TopicStream*, 21> first{&imu,
+    std::array<TopicStream*, 22> first{&imu,
                                        &mag,
                                        &mag_status,
                                        &attitude,
@@ -103,12 +105,13 @@ struct DefaultStreams {
                                        &odometry,
                                        &gamepad,
                                        &setpoint,
+                                       &pulse_setpoint,
                                        &body_setpoint,
                                        &menu,
                                        &firmware,
                                        &arming_checks};
-    std::array<TopicStream*, 21 + msg::WorkItemStatus::instances + msg::LinkStatus::instances> map =
-        make_map(first, std::make_index_sequence<21>{}, work_items,
+    std::array<TopicStream*, 22 + msg::WorkItemStatus::instances + msg::LinkStatus::instances> map =
+        make_map(first, std::make_index_sequence<22>{}, work_items,
                  std::make_index_sequence<msg::WorkItemStatus::instances>{}, links,
                  std::make_index_sequence<msg::LinkStatus::instances>{});
 };

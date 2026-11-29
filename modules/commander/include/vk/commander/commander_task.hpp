@@ -36,6 +36,7 @@
 #include <vk/core/vehicle_control.hpp>
 #include <vk/core/work_queue.hpp>
 #include <vk/hal/reset.hpp>
+#include <vk/msg/actuator_pulse.hpp>
 #include <vk/msg/actuator_setpoint.hpp>
 #include <vk/msg/arming_checks.hpp>
 #include <vk/msg/arming_state.hpp>
@@ -92,7 +93,7 @@ private:
     void handle(std::uint64_t now_us, const msg::VehicleCommand& command);
     [[nodiscard]] core::RebootResult request_reboot(std::uint64_t now_us, std::uint8_t action);
     [[nodiscard]] core::RestartEstimatorsResult request_restart_estimators(std::uint64_t now_us);
-    void follow_setpoints();
+    void follow_setpoints(std::uint64_t now_us);
     void recompute_fingerprints();
     void publish(std::uint64_t now_us, const State& state);
     void publish_checks(std::uint64_t now_us);
@@ -111,6 +112,10 @@ private:
     core::Subscription<msg::ImuSample> imu_{0};
     core::Subscription<msg::ActuatorSetpoint> setpoint_{0};
     msg::ActuatorSetpoint last_setpoint_{};
+    core::Subscription<msg::ActuatorPulse> pulse_{0};
+    std::optional<std::uint16_t> last_pulse_seq_;
+    std::uint64_t pulse_end_us_ = 0;
+    std::uint64_t last_pulse_us_ = 0;
     core::Subscription<msg::BodyVelocitySetpoint> body_setpoint_{0};
     msg::BodyVelocitySetpoint last_body_setpoint_{};
     std::uint32_t setpoints_rejected_ = 0;

@@ -88,7 +88,7 @@ void CommanderTask::run()
     while (commands_.copy(command)) {
         handle(now, command);
     }
-    follow_setpoints();
+    follow_setpoints(now);
     msg::BringupStatus bringup{};
     while (bringup_status_.copy(bringup)) {
         bringup_running_ = bringup.state == 1;  // running
@@ -112,12 +112,29 @@ void CommanderTask::run()
          .reversed = params::rc.rc4_rev != 0},
     }};
     const std::array<float, 4> normalized_sticks = core::normalize_sticks(manual_input_message_.sticks, rc_axes);
+    const State& current_state = commander_.state();
+    if (!current_state.armed || current_state.emergency_stop || current_state.mode != core::Mode::Test ||
+        bringup_running_) {
+        pulse_end_us_ = 0;
+    }
+    const bool pulse_running = pulse_end_us_ != 0 && now < pulse_end_us_;
+    if (pulse_running) {
+        last_pulse_us_ = now;
+    } else if (pulse_end_us_ != 0 && last_pulse_us_ < pulse_end_us_) {
+        last_pulse_us_ = pulse_end_us_;
+        pulse_end_us_ = 0;
+    }
     // The setpoint level accepted last decides whether the targets are idle.
     const auto unset = [](float target) { return std::isnan(target) || target == 0.0F; };
+    const std::uint64_t latest_setpoint_us =
+        std::max({last_setpoint_.timestamp, last_body_setpoint_.timestamp, last_pulse_us_});
+    const bool pulse_latest = last_pulse_us_ > std::max(last_setpoint_.timestamp, last_body_setpoint_.timestamp);
     const bool body = last_body_setpoint_.timestamp > last_setpoint_.timestamp;
-    const bool idle = body ? unset(last_body_setpoint_.vx) && unset(last_body_setpoint_.vy) &&
-                                 unset(last_body_setpoint_.yaw_rate)
-                           : std::ranges::all_of(last_setpoint_.wheel_speed, unset);
+    const bool idle = pulse_running ? false
+                      : pulse_latest ? true
+                      : (body ? unset(last_body_setpoint_.vx) && unset(last_body_setpoint_.vy) &&
+                                    unset(last_body_setpoint_.yaw_rate)
+                              : std::ranges::all_of(last_setpoint_.wheel_speed, unset));
     const auto& cal = params::cal;
     const bool cal_imu_valid = (cal.gyr_fp != 0 && cal.gyr_fp == recomputed_gyr_fp_) &&
                                (cal.acc_fp != 0 && cal.acc_fp == recomputed_acc_fp_) &&
@@ -146,7 +163,7 @@ void CommanderTask::run()
         .mag_check_applicable = mag_check_applicable,
         .cal_mot_valid = cal_mot_valid,
         .cal_rc_valid = cal_rc_valid,
-        .last_setpoint_us = std::max(last_setpoint_.timestamp, last_body_setpoint_.timestamp),
+        .last_setpoint_us = latest_setpoint_us,
         .output_watchdog_trips = config_.output_watchdog_trips == nullptr ? 0 : config_.output_watchdog_trips(),
         .reset_report = config_.reset_report,
     };
@@ -281,7 +298,7 @@ void CommanderTask::recompute_fingerprints()
 // source in control at an allowed level update the timeout and idle tracking
 // while armed and outside a bring-up case, and are otherwise ignored without
 // counting as rejected.
-void CommanderTask::follow_setpoints()
+void CommanderTask::follow_setpoints(std::uint64_t now_us)
 {
     const State& state = commander_.state();
     msg::ActuatorSetpoint direct{};
@@ -291,6 +308,25 @@ void CommanderTask::follow_setpoints()
             ++setpoints_rejected_;
         } else if (commander_.accepts_setpoint(direct.source, core::SetpointLevel::DirectActuator)) {
             last_setpoint_ = direct;
+        }
+    }
+    msg::ActuatorPulse pulse{};
+    while (pulse_.copy(pulse)) {
+        if (!core::setpoint_accepted(state.mode, state.source, pulse.source,
+                                     core::SetpointLevel::DirectActuator)) {
+            ++setpoints_rejected_;
+        } else if (state.mode == core::Mode::Test &&
+                   commander_.accepts_setpoint(pulse.source, core::SetpointLevel::DirectActuator) &&
+                   !state.emergency_stop) {
+            const bool valid_args = pulse.output_index >= 1 && pulse.output_index <= 4 && std::isfinite(pulse.duty);
+            const bool fresh_seq = !last_pulse_seq_.has_value() || pulse.sequence != *last_pulse_seq_;
+            if (valid_args && fresh_seq) {
+                last_pulse_seq_ = pulse.sequence;
+                const std::uint16_t clamped_ms =
+                    std::clamp(pulse.duration_ms, core::pulse_min_duration_ms, core::pulse_max_duration_ms);
+                pulse_end_us_ = now_us + static_cast<std::uint64_t>(clamped_ms) * 1'000ULL;
+                last_pulse_us_ = now_us;
+            }
         }
     }
     msg::BodyVelocitySetpoint body{};

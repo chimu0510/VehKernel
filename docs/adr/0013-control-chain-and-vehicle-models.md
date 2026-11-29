@@ -9,7 +9,7 @@ The control chain, in order:
 3. The vehicle model allocates the demand to each actuator.
 4. Actuator control (wheel speed PI with encoder feedback) drives PWM and servo outputs.
 
-Direct-actuator setpoints skip steps 1 to 3.
+Direct-actuator setpoints (`actuator_setpoint`) skip steps 1 to 3 and enter step 4 (the wheel speed loop). Bounded open-loop `actuator_pulse` setpoints (ADR-0005, ADR-0030, spec 0019) skip steps 1 to 4 altogether, driving a single output's duty directly in `TEST` mode for motor side and polarity identification without risking positive-feedback runaway from an unverified encoder.
 
 **Two-level frames**
 

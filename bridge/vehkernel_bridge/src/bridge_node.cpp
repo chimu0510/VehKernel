@@ -213,6 +213,13 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
                                      const std::shared_ptr<vehkernel_msgs::srv::SetMode::Request>& request) {
             handle_set_mode(service, header, request);
         });
+    actuator_pulse_srv_ = create_service<vehkernel_msgs::srv::ActuatorPulse>(
+        "vehkernel/actuator_pulse",
+        [this](const std::shared_ptr<rclcpp::Service<vehkernel_msgs::srv::ActuatorPulse>>& service,
+               const std::shared_ptr<rmw_request_id_t>& header,
+               const std::shared_ptr<vehkernel_msgs::srv::ActuatorPulse::Request>& request) {
+            handle_actuator_pulse(service, header, request);
+        });
 
     RCLCPP_INFO(get_logger(), "Link over %s", transport_->description());
     poll_timer_ = create_wall_timer(std::chrono::milliseconds(poll_period_ms), [this] {
@@ -232,6 +239,7 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
 void BridgeNode::on_connected(const ConnectionInfo& info)
 {
     time_sync_logged_ = false;
+    last_status_.reset();
     last_mode_.reset();
     last_armed_.reset();
     attitude_.reset();
@@ -270,6 +278,7 @@ void BridgeNode::on_connected(const ConnectionInfo& info)
 
 void BridgeNode::on_disconnected(const Disconnect& disconnect)
 {
+    last_status_.reset();
     scheduler_->reset();
     tracker_->fail_all();
     param_client_->fail_all();
@@ -376,6 +385,64 @@ void BridgeNode::handle_set_mode(const std::shared_ptr<rclcpp::Service<vehkernel
         clock_.now_us());
 }
 
+void BridgeNode::handle_actuator_pulse(
+    const std::shared_ptr<rclcpp::Service<vehkernel_msgs::srv::ActuatorPulse>>& service,
+    const std::shared_ptr<rmw_request_id_t>& header,
+    const std::shared_ptr<vehkernel_msgs::srv::ActuatorPulse::Request>& request)
+{
+    vehkernel_msgs::srv::ActuatorPulse::Response response;
+    auto reject = [&](const std::string& reason) {
+        response.accepted = false;
+        response.message = reason;
+        service->send_response(*header, response);
+    };
+    if (!session_->connected()) {
+        reject("not connected to MCU");
+        return;
+    }
+    if (!last_status_.has_value()) {
+        reject("vehicle status not received yet");
+        return;
+    }
+    if (last_status_->mode != static_cast<std::uint8_t>(vk::msg::Mode::Test)) {
+        reject("vehicle is not in TEST mode");
+        return;
+    }
+    if (!last_status_->armed) {
+        reject("vehicle is disarmed");
+        return;
+    }
+    if (last_status_->emergency_stop) {
+        reject("emergency stop is engaged");
+        return;
+    }
+    if (request->output_index < 1 || request->output_index > 4) {
+        reject("output_index must be between 1 and 4");
+        return;
+    }
+    if (!std::isfinite(request->duty) || std::fabs(request->duty) > 1.0F) {
+        reject("duty must be finite and within [-1.0, 1.0]");
+        return;
+    }
+    if (request->duration_ms == 0) {
+        reject("duration_ms must be positive");
+        return;
+    }
+    vk::msg::ActuatorPulse pulse{};
+    pulse.output_index = request->output_index;
+    pulse.duty = request->duty;
+    pulse.duration_ms = request->duration_ms;
+    pulse_sequence_ = static_cast<std::uint16_t>(pulse_sequence_ + 1);
+    pulse.sequence = pulse_sequence_;
+    if (!session_->send_topic(0, pulse)) {
+        reject("failed to send actuator_pulse over Link");
+        return;
+    }
+    response.accepted = true;
+    response.message = "pulse sent";
+    service->send_response(*header, response);
+}
+
 std::optional<std::int64_t> BridgeNode::stamp_ns(std::uint64_t mcu_us)
 {
     const std::optional<std::int64_t> host_us = session_->mcu_to_host_us(mcu_us);
@@ -410,6 +477,7 @@ void BridgeNode::on_imu(const vk::msg::ImuSample& sample)
 
 void BridgeNode::on_status(const vk::msg::VehicleStatus& status)
 {
+    last_status_ = status;
     if (last_mode_ != status.mode || last_armed_ != status.armed) {
         const std::string_view disarm_reason = vk::msg::enum_name(static_cast<vk::msg::DisarmReason>(status.disarm_reason));
         RCLCPP_INFO(get_logger(), "vehicle status: mode %u, %s, emergency stop %s%s%.*s", static_cast<unsigned>(status.mode),

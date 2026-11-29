@@ -157,6 +157,9 @@ if(CONFIG_ACTUATOR_CONTROL AND CONFIG_LINK_UDP)
   add_test(NAME sitl_actuators
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sitl/check_actuators.py
       $<TARGET_FILE:vehkernel-sitl> --msg-dir ${VK_MSG_PYTHON_DIR})
+  add_test(NAME sitl_actuator_pulse
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sitl/check_actuator_pulse.py
+      $<TARGET_FILE:vehkernel-sitl> --msg-dir ${VK_MSG_PYTHON_DIR})
 endif()
 
 # L3 SITL ground vehicle test (spec 0009): the simulated motors move the

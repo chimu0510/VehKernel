@@ -12,6 +12,7 @@
 #include <vk/core/vehicle_control.hpp>
 #include <vk/core/work_queue.hpp>
 #include <vk/hal/reset.hpp>
+#include <vk/msg/actuator_pulse.hpp>
 #include <vk/msg/actuator_setpoint.hpp>
 #include <vk/msg/body_velocity_setpoint.hpp>
 #include <vk/msg/estimator_attitude.hpp>
@@ -465,6 +466,70 @@ TEST_F(CommanderTaskTest, SetsMagMissingFromSecondaryEkfAttitude)
     while (status_sub.copy(status)) {
     }
     EXPECT_FALSE(status.mag_missing);
+}
+
+TEST_F(CommanderTaskTest, ActuatorPulseKeepsSetpointTimeoutAndIdleFromTrippingWhileRunning)
+{
+    arm();
+    vk::core::Publication<vk::msg::ActuatorPulse> pulse_pub{0};
+    pulse_pub.publish({.timestamp = fake_now,
+                       .source = link0,
+                       .output_index = 1,
+                       .duty = 0.2F,
+                       .duration_ms = 600,
+                       .sequence = 1});
+    // A 600 ms pulse exceeds the 0.5 s COM_SP_TIMEOUT; it must stay armed through 600 ms.
+    step(550'000);
+    EXPECT_TRUE(task.armed());
+
+    // After the 600 ms pulse ends, COM_SP_TIMEOUT (0.5 s) applies normally.
+    step(600'000);
+    EXPECT_FALSE(task.armed());
+    EXPECT_EQ(task.state().disarm_reason, vk::core::DisarmReason::SetpointTimeout);
+}
+
+TEST_F(CommanderTaskTest, ActuatorPulseFromWrongModeOrSourceIsRejected)
+{
+    vk::core::Publication<vk::msg::ActuatorPulse> pulse_pub{0};
+    // In STANDBY: rejected.
+    const std::uint32_t before_standby = task.setpoints_rejected();
+    pulse_pub.publish({.timestamp = fake_now,
+                       .source = link0,
+                       .output_index = 1,
+                       .duty = 0.2F,
+                       .duration_ms = 100,
+                       .sequence = 1});
+    step(interval_us);
+    EXPECT_EQ(task.setpoints_rejected(), before_standby + 1U);
+
+    // In COMPANION: direct-actuator pulse is rejected.
+    ASSERT_EQ(request(queue, vk::core::Command::Mode, to_u8(vk::core::Mode::Companion)).result,
+              to_u8(vk::core::ModeResult::Ok));
+    ASSERT_EQ(request(queue, vk::core::Command::Arm, 1).result, to_u8(ArmingResult::Ok));
+    const std::uint32_t before_companion = task.setpoints_rejected();
+    pulse_pub.publish({.timestamp = fake_now,
+                       .source = link0,
+                       .output_index = 1,
+                       .duty = 0.2F,
+                       .duration_ms = 100,
+                       .sequence = 2});
+    step(interval_us);
+    EXPECT_EQ(task.setpoints_rejected(), before_companion + 1U);
+
+    // Disarm, switch to TEST, arm, and send from wrong source (link 1): rejected.
+    ASSERT_EQ(request(queue, vk::core::Command::Arm, 0).result, to_u8(ArmingResult::Ok));
+    ASSERT_EQ(request(queue, vk::core::Command::Mode, to_u8(vk::core::Mode::Test)).result,
+              to_u8(vk::core::ModeResult::Ok));
+    ASSERT_EQ(request(queue, vk::core::Command::Arm, 1).result, to_u8(ArmingResult::Ok));
+    const std::uint32_t before_wrong_source = task.setpoints_rejected();
+    pulse_pub.publish({.timestamp = fake_now,
+                       .source = 1,
+                       .output_index = 1,
+                       .duty = 0.2F,
+                       .duration_ms = 100,
+                       .sequence = 3});
+    step(interval_us);
+    EXPECT_EQ(task.setpoints_rejected(), before_wrong_source + 1U);
 }
 
 }  // namespace

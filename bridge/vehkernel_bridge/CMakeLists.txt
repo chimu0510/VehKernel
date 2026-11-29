@@ -189,6 +189,7 @@ if(BUILD_TESTING)
   find_package(launch_testing_ament_cmake REQUIRED)
   add_launch_test(test/test_sitl_bridge.py TIMEOUT 180)
   add_launch_test(test/test_sitl_params.py TIMEOUT 120)
+  add_launch_test(test/test_sitl_pulse.py TIMEOUT 120)
   add_launch_test(test/test_sitl_telemetry.py TIMEOUT 120)
 endif()
 

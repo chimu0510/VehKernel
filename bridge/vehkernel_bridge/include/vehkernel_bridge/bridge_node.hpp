@@ -20,6 +20,7 @@
 #include <vehkernel_msgs/msg/manual_control_input.hpp>
 #include <vehkernel_msgs/msg/parameter_status.hpp>
 #include <vehkernel_msgs/msg/vehicle_status.hpp>
+#include <vehkernel_msgs/srv/actuator_pulse.hpp>
 #include <vehkernel_msgs/srv/set_mode.hpp>
 
 #include <geometry_msgs/msg/twist.hpp>
@@ -32,6 +33,7 @@
 #include <std_srvs/srv/set_bool.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 
+#include <vk/msg/actuator_pulse.hpp>
 #include <vk/msg/body_velocity_setpoint.hpp>
 #include <vk/msg/firmware_info.hpp>
 #include <vk/msg/imu_sample.hpp>
@@ -89,6 +91,9 @@ private:
     void handle_set_mode(const std::shared_ptr<rclcpp::Service<vehkernel_msgs::srv::SetMode>>& service,
                          const std::shared_ptr<rmw_request_id_t>& header,
                          const std::shared_ptr<vehkernel_msgs::srv::SetMode::Request>& request);
+    void handle_actuator_pulse(const std::shared_ptr<rclcpp::Service<vehkernel_msgs::srv::ActuatorPulse>>& service,
+                               const std::shared_ptr<rmw_request_id_t>& header,
+                               const std::shared_ptr<vehkernel_msgs::srv::ActuatorPulse::Request>& request);
     rcl_interfaces::msg::SetParametersResult on_set_parameters(const std::vector<rclcpp::Parameter>& parameters);
     void queue_ros_param_update(const ParamEntry& entry);
     void apply_pending_ros_param_updates();
@@ -134,12 +139,15 @@ private:
     rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr arm_srv_;
     rclcpp::Service<vehkernel_msgs::srv::SetMode>::SharedPtr set_mode_srv_;
     rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr emergency_stop_srv_;
+    rclcpp::Service<vehkernel_msgs::srv::ActuatorPulse>::SharedPtr actuator_pulse_srv_;
     rclcpp::TimerBase::SharedPtr poll_timer_;
     rclcpp::TimerBase::SharedPtr statistics_timer_;
     // The first time synchronization of a connection is logged at info level, later ones at debug.
     bool time_sync_logged_ = false;
+    std::optional<vk::msg::VehicleStatus> last_status_;
     std::optional<std::uint8_t> last_mode_;
     std::optional<bool> last_armed_;
+    std::uint16_t pulse_sequence_ = 0;
 };
 
 }  // namespace vk::bridge

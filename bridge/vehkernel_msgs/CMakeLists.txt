@@ -12,6 +12,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ManualControlInput.msg"
   "msg/ParameterStatus.msg"
   "msg/VehicleStatus.msg"
+  "srv/ActuatorPulse.srv"
   "srv/SetMode.srv"
   DEPENDENCIES std_msgs)
 

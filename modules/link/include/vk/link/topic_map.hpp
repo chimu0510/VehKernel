@@ -217,7 +217,7 @@ std::uint8_t scale_to_baud(TopicMap map, std::uint32_t baud, float reserved_band
 // allocation_status, body_velocity_measurement instance 0,
 // vehicle_local_odometry and manual_control_input at 50 Hz, vehicle_status and local_menu at 5 Hz, and
 // parameter_status and every instance of work_item_status and link_status at
-// 1 Hz; actuator_setpoint and body_velocity_setpoint come in, as setpoints.
+// 1 Hz; actuator_setpoint, actuator_pulse and body_velocity_setpoint come in, as setpoints.
 // `imu_rate_hz` is imu_sample's publish rate, from the board's timing preset.
 // Each Link, 0 to link_status's instances - 1, gets its own streams, so
 // Links on ports at different baud rates scale their rates apart.

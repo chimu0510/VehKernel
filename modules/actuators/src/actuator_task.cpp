@@ -3,6 +3,7 @@
 
 #include <vk/params/params.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -101,12 +102,44 @@ void ActuatorTask::run()
     const Settings settings = settings_from_parameters();
     run_bringup(now, read);
     const bool bringup_running = bringup_.state() == BringupState::Running;
-    if (bringup_running) {
-        // Setpoints are ignored while the case drives the outputs open loop.
+
+    msg::ActuatorPulse incoming_pulse{};
+    while (pulse_.copy(incoming_pulse)) {
+        const bool accepted =
+            mode_ == core::Mode::Test &&
+            core::setpoint_accepted(mode_, in_control_, incoming_pulse.source, core::SetpointLevel::DirectActuator) &&
+            armed_ && !emergency_stop_ && !bringup_running && incoming_pulse.timestamp >= setpoints_from_us_;
+        const bool valid_args = incoming_pulse.output_index >= 1 &&
+                                incoming_pulse.output_index <= control_.size() &&
+                                std::isfinite(incoming_pulse.duty);
+        const bool fresh_seq = !last_pulse_seq_.has_value() || incoming_pulse.sequence != *last_pulse_seq_;
+        if (accepted && valid_args && fresh_seq) {
+            last_pulse_seq_ = incoming_pulse.sequence;
+            const float max_duty = std::min(settings.loop.out_max, core::pulse_max_duty);
+            const float clamped_duty = std::clamp(incoming_pulse.duty, -max_duty, max_duty);
+            const std::uint16_t clamped_ms =
+                std::clamp(incoming_pulse.duration_ms, core::pulse_min_duration_ms, core::pulse_max_duration_ms);
+            active_pulse_ = ActivePulse{
+                .index = static_cast<std::uint8_t>(incoming_pulse.output_index - 1),
+                .duty = clamped_duty,
+                .end_us = now + static_cast<std::uint64_t>(clamped_ms) * 1'000ULL,
+            };
+            // Prior velocity/wheel setpoints must not resume once the pulse finishes.
+            setpoints_from_us_ = now;
+        }
+    }
+    if (active_pulse_.has_value() &&
+        (!armed_ || emergency_stop_ || bringup_running || mode_ != core::Mode::Test ||
+         !core::is_link(in_control_) || now >= active_pulse_->end_us)) {
+        active_pulse_.reset();
+    }
+
+    if (bringup_running || active_pulse_.has_value()) {
+        // Setpoints are ignored while bringup or an open-loop pulse drives the outputs.
         targets.fill(std::numeric_limits<float>::quiet_NaN());
     }
-    control_.step(dt, read, targets, armed_ && !emergency_stop_ && !bringup_running, settings,
-                  std::span(applied_).first(control_.size()));
+    control_.step(dt, read, targets, armed_ && !emergency_stop_ && !bringup_running && !active_pulse_.has_value(),
+                  settings, std::span(applied_).first(control_.size()));
     std::array<float, max_outputs> duties{};
     for (std::size_t i = 0; i < control_.size(); ++i) {
         duties[i] = control_.output(i).duty;
@@ -117,6 +150,9 @@ void ActuatorTask::run()
         for (std::size_t i = 0; i < control_.size(); ++i) {
             duties[i] = slew(applied_[i], duties[i], settings.loop.slew_rate, dt);
         }
+    } else if (active_pulse_.has_value()) {
+        duties.fill(0.0F);
+        duties[active_pulse_->index] = active_pulse_->duty;
     }
     applied_ = duties;
     publish_bringup(now);

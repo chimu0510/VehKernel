@@ -122,4 +122,9 @@ constexpr bool setpoint_accepted(Mode mode, ControlSource in_control, ControlSou
     return source != no_source && source == in_control && mode_accepts(mode, level);
 }
 
+// Bounded open-loop actuator pulse limits (ADR-0030, spec 0019).
+inline constexpr float pulse_max_duty = 0.25F;
+inline constexpr std::uint16_t pulse_min_duration_ms = 50;
+inline constexpr std::uint16_t pulse_max_duration_ms = 600;
+
 }  // namespace vk::core

@@ -216,6 +216,7 @@ Every output is stamped with the MCU's sample time on the companion computer's c
 | `/vehkernel/arm` | `std_srvs/SetBool` | `data: true` arms, `false` disarms |
 | `/vehkernel/set_mode` | `vehkernel_msgs/SetMode` | Requests a mode by `mode_name` (`STANDBY`, `TEST`, `MANUAL`, `COMPANION`) or by `mode_value`; the MCU accepts `COMPANION` only while disarmed |
 | `/vehkernel/emergency_stop` | `std_srvs/SetBool` | `data: true` engages the emergency stop, `false` releases it ([Safety conditions](driving.md#safety-conditions)) |
+| `/vehkernel/actuator_pulse` | `vehkernel_msgs/ActuatorPulse` | Sends a bounded open-loop `actuator_pulse` (`output_index` 1..4, `duty`, `duration_ms`) in `TEST` mode while armed and emergency stop released |
 
 | Parameter | Default | Meaning |
 |---|---|---|

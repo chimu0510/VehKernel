@@ -10,6 +10,7 @@ this file.
 FORMATS = {
     'actuator_demand': 'actuator_demand:uint64_t timestamp;uint64_t timestamp_setpoint;float[4] wheel_speed;',
     'actuator_outputs': 'actuator_outputs:uint64_t timestamp;float[4] output;float[4] target;',
+    'actuator_pulse': 'actuator_pulse:uint64_t timestamp;uint8_t source;uint8_t output_index;float duty;uint16_t duration_ms;uint16_t sequence;',
     'actuator_setpoint': 'actuator_setpoint:uint64_t timestamp;uint8_t source;float[4] wheel_speed;',
     'allocation_status': 'allocation_status:uint64_t timestamp;float vx;float vy;float yaw_rate;float scale;uint8_t limited;',
     'arming_checks': 'arming_checks:uint64_t timestamp;uint32_t failing;uint32_t skipped;',

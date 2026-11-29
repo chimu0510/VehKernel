@@ -32,6 +32,7 @@
 #include <vk/hal/actuator.hpp>
 #include <vk/msg/actuator_demand.hpp>
 #include <vk/msg/actuator_outputs.hpp>
+#include <vk/msg/actuator_pulse.hpp>
 #include <vk/msg/actuator_setpoint.hpp>
 #include <vk/msg/arming_state.hpp>
 #include <vk/msg/bringup_command.hpp>
@@ -41,6 +42,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace vk::actuators {
@@ -69,6 +71,7 @@ private:
     Config config_;
     ActuatorControl control_;
     core::Subscription<msg::ActuatorSetpoint> setpoint_{0};
+    core::Subscription<msg::ActuatorPulse> pulse_{0};
     core::Subscription<msg::ActuatorDemand> demand_{0};
     core::Subscription<msg::ArmingState> arming_{0};
     core::Subscription<msg::VehicleStatus> status_{0};
@@ -87,6 +90,13 @@ private:
     bool emergency_stop_ = false;
     core::Mode mode_ = core::Mode::Standby;           // from vehicle_status, for setpoint arbitration
     core::ControlSource in_control_ = core::no_source;
+    struct ActivePulse {
+        std::uint8_t index = 0;
+        float duty = 0.0F;
+        std::uint64_t end_us = 0;
+    };
+    std::optional<ActivePulse> active_pulse_;
+    std::optional<std::uint16_t> last_pulse_seq_;
     std::uint64_t last_run_us_ = 0;
     std::array<float, max_outputs> applied_{};  // each output's duty last cycle, for the slew limit
 };

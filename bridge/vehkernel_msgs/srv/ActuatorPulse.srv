@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+uint8 output_index
+float32 duty
+uint16 duration_ms
+---
+bool accepted
+string message
