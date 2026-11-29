@@ -25,7 +25,16 @@ enable_point_cloud = true
 enable_color = false
 enable_depth = true
 enable_ir = false
+depth_width = 320
+depth_height = 240
+depth_fps = 30
+point_cloud_fps = 5.0
+depth_qos = "sensor_data"
+depth_camera_info_qos = "sensor_data"
+point_cloud_qos = "sensor_data"
+queue_size = 1
 publish_tf = true
+tf_publish_rate = 0.0
 
 [remappings]
 "/{name}/depth/points" = "/{name}/points"
