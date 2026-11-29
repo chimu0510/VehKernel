@@ -683,14 +683,18 @@ rcl_interfaces::msg::SetParametersResult BridgeNode::on_set_parameters(
             continue;
         }
 
-        std::optional<ParamSetResult> result;
-        while (!(result = param_client_->take_set_result()).has_value()) {
+        std::optional<ParamSetResult> result = param_client_->take_set_result();
+        while (!result.has_value()) {
             session_->poll();
             param_client_->poll(clock_.now_us());
-            if ((result = param_client_->take_set_result()).has_value()) {
+            result = param_client_->take_set_result();
+            if (result.has_value()) {
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (!result.has_value()) {
+            return fail(param.get_name() + ": timed out waiting for MCU reply");
         }
         if (!result->accepted()) {
             return fail(param.get_name() + ": " + result->reason);

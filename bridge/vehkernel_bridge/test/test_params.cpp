@@ -123,11 +123,14 @@ TEST(ParamMetadataTest, ParsesIntAndFloatMetadataWithConstraints)
     })";
     std::string error;
     const std::optional<ParamMetadataSet> meta = parse_param_metadata(json, error);
-    ASSERT_TRUE(meta.has_value()) << error;
-    EXPECT_EQ(meta->set_hash, 0x0123456789ABCDEFULL);
-    ASSERT_EQ(meta->by_name.size(), 2U);
+    if (!meta.has_value()) {
+        FAIL() << error;
+    }
+    const ParamMetadataSet& parsed = *meta;
+    EXPECT_EQ(parsed.set_hash, 0x0123456789ABCDEFULL);
+    ASSERT_EQ(parsed.by_name.size(), 2U);
 
-    const ParamMeta* arm = meta->find("COM_ARM_CHECK");
+    const ParamMeta* arm = parsed.find("COM_ARM_CHECK");
     ASSERT_NE(arm, nullptr);
     EXPECT_EQ(arm->type, ParamType::Int32);
     EXPECT_TRUE(arm->has_range);
@@ -139,7 +142,7 @@ TEST(ParamMetadataTest, ParsesIntAndFloatMetadataWithConstraints)
     EXPECT_EQ(arm->bits[1].name, "CAL_IMU");
     EXPECT_EQ(arm->bits[1].bit, 1);
 
-    const ParamMeta* sp = meta->find("COM_SP_TIMEOUT");
+    const ParamMeta* sp = parsed.find("COM_SP_TIMEOUT");
     ASSERT_NE(sp, nullptr);
     EXPECT_EQ(sp->type, ParamType::Float);
     EXPECT_TRUE(sp->has_range);
@@ -207,11 +210,18 @@ TEST_F(ParamClientTest, ForwardsValidIntAndFloatSets)
         make_param_value(0, 2, ParamType::Int32, std::bit_cast<std::uint32_t>(std::int32_t{99}), 2, "COM_TEST_INT"),
         110 * ms));
     const auto res = client.take_set_result();
-    ASSERT_TRUE(res.has_value());
-    EXPECT_TRUE(res->accepted());
-    ASSERT_TRUE(res->entry.has_value());
-    EXPECT_EQ(res->entry->as_int32(), 99);
-    EXPECT_EQ(client.find("COM_TEST_INT")->as_int32(), 99);
+    if (!res.has_value()) {
+        FAIL() << "missing set result";
+    }
+    const ParamSetResult& set_result = *res;
+    EXPECT_TRUE(set_result.accepted());
+    if (!set_result.entry.has_value()) {
+        FAIL() << "missing param entry";
+    }
+    EXPECT_EQ(set_result.entry->as_int32(), 99);
+    const ParamEntry* updated = client.find("COM_TEST_INT");
+    ASSERT_NE(updated, nullptr);
+    EXPECT_EQ(updated->as_int32(), 99);
 }
 
 TEST_F(ParamClientTest, ForwardsRejectionReasonsAndUnknownNames)
@@ -220,9 +230,12 @@ TEST_F(ParamClientTest, ForwardsRejectionReasonsAndUnknownNames)
 
     // Unknown name rejected locally without sending.
     const auto unknown = client.start_set("NO_SUCH_PARAM", ParamType::Int32, 1, 100 * ms, 2000 * ms);
-    ASSERT_TRUE(unknown.has_value());
-    EXPECT_EQ(unknown->outcome, ParamSetOutcome::Refused);
-    EXPECT_EQ(unknown->reason, "unknown parameter name");
+    if (!unknown.has_value()) {
+        FAIL() << "expected immediate rejection for unknown parameter";
+    }
+    const ParamSetResult& unknown_result = *unknown;
+    EXPECT_EQ(unknown_result.outcome, ParamSetOutcome::Refused);
+    EXPECT_EQ(unknown_result.reason, "unknown parameter name");
     EXPECT_TRUE(sent.empty());
 
     // OutOfRange from MCU.
@@ -231,24 +244,33 @@ TEST_F(ParamClientTest, ForwardsRejectionReasonsAndUnknownNames)
                      .has_value());
     EXPECT_TRUE(client.on_frame(make_param_reject(vk::msg::ParamResult::OutOfRange, "COM_TEST_FLT"), 110 * ms));
     auto res = client.take_set_result();
-    ASSERT_TRUE(res.has_value());
-    EXPECT_EQ(res->outcome, ParamSetOutcome::Refused);
-    EXPECT_EQ(res->reason, "out of range");
+    if (!res.has_value()) {
+        FAIL() << "missing out-of-range result";
+    }
+    const ParamSetResult out_of_range = *res;
+    EXPECT_EQ(out_of_range.outcome, ParamSetOutcome::Refused);
+    EXPECT_EQ(out_of_range.reason, "out of range");
 
     // LockedWhileArmed from MCU.
     EXPECT_FALSE(client.start_set("COM_TEST_INT", ParamType::Int32, 5, 200 * ms, 2000 * ms).has_value());
     EXPECT_TRUE(client.on_frame(make_param_reject(vk::msg::ParamResult::LockedWhileArmed, "COM_TEST_INT"), 210 * ms));
     res = client.take_set_result();
-    ASSERT_TRUE(res.has_value());
-    EXPECT_EQ(res->outcome, ParamSetOutcome::Refused);
-    EXPECT_EQ(res->reason, "locked while armed");
+    if (!res.has_value()) {
+        FAIL() << "missing locked-while-armed result";
+    }
+    const ParamSetResult locked = *res;
+    EXPECT_EQ(locked.outcome, ParamSetOutcome::Refused);
+    EXPECT_EQ(locked.reason, "locked while armed");
 
     // Timeout when MCU does not reply.
     EXPECT_FALSE(client.start_set("COM_TEST_INT", ParamType::Int32, 6, 300 * ms, 500 * ms).has_value());
     client.poll(800 * ms);
     res = client.take_set_result();
-    ASSERT_TRUE(res.has_value());
-    EXPECT_EQ(res->outcome, ParamSetOutcome::TimedOut);
+    if (!res.has_value()) {
+        FAIL() << "missing timeout result";
+    }
+    const ParamSetResult timed_out = *res;
+    EXPECT_EQ(timed_out.outcome, ParamSetOutcome::TimedOut);
 }
 
 TEST_F(ParamClientTest, ResyncsOnParameterUpdateWithoutEchoLoop)
