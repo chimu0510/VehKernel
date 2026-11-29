@@ -22,6 +22,7 @@ from vehkernel_calibrate.core.session import (
     StartStep,
     StepStateChanged,
 )
+from vehkernel_calibrate.routines import register_default_routines
 from vehkernel_calibrate.transport.base import McuTransport
 from vehkernel_calibrate.transport.direct_link import DirectLinkTransport
 
@@ -139,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     transport = _build_transport(args)
     session = CalibrationSession(transport)
+    register_default_routines(session)
     try:
         transport.connect()
         session.sync()
