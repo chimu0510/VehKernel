@@ -914,7 +914,19 @@ def generate_nav2_overlay(
     """Generate the Nav2 parameter overlay dictionary from a validated profile."""
     if profile.footprint.polygon is not None:
         pts_str = ", ".join(f"[{x:g}, {y:g}]" for x, y in profile.footprint.polygon)
-        local_footprint_params: dict[str, Any] = {"footprint": f"[{pts_str}]"}
+        # FootprintCollisionChecker evaluates the full polygon boundary against
+        # >= INSCRIBED_INFLATED_OBSTACLE (253). Keeping inflation_layer enabled on
+        # local_costmap paints 253 out to inscribed_radius around every lethal cell,
+        # which double-counts inscribed_radius on every edge of the polygon (inflating
+        # effective width by +2 * inscribed_radius) and stalls RPP / recovery behaviors
+        # in corridors wider than the robot. Use exact polygon + 3 cm footprint_padding
+        # on local_costmap while keeping inflation_layer enabled on global_costmap so
+        # planned paths stay centered and clear of walls and dynamic obstacles.
+        local_footprint_params: dict[str, Any] = {
+            "footprint": f"[{pts_str}]",
+            "footprint_padding": 0.03,
+            "inflation_layer": {"enabled": False},
+        }
         # NavfnPlanner is a circular 2D planner that only enforces the inscribed radius.
         # An axle-centered asymmetric polygon (e.g. front-drive axle with short nose) has a tiny
         # inscribed radius, causing paths to hug walls and trip RPP's full-polygon collision check.

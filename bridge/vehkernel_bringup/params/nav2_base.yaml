@@ -136,8 +136,8 @@ global_costmap:
         observation_sources: ""
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 5.0
-        inflation_radius: 0.50
+        cost_scaling_factor: 3.5
+        inflation_radius: 0.55
       always_send_full_costmap: false
 
 planner_server:

@@ -434,3 +434,25 @@ def test_resolve_vehicle_profile_prefers_user_dir_over_shipped(
     explicit = _write(tmp_path / "custom.toml", _base_profile_text())
     assert resolve_vehicle_profile_path(str(explicit), shipped_dir=shipped_dir) == explicit.resolve()
 
+
+def test_polygon_footprint_disables_local_inflation_to_avoid_double_counting(tmp_path: Path) -> None:
+    s_dir, l_dir = _seed_descriptors(tmp_path)
+    poly_file = _write(tmp_path / "poly.toml", _base_profile_text())
+    poly_overlay = generate_nav2_overlay(load_profile(poly_file, sensors_dir=s_dir, localization_dir=l_dir))
+    local_p = poly_overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    global_p = poly_overlay["global_costmap"]["global_costmap"]["ros__parameters"]
+    assert local_p["inflation_layer"]["enabled"] is False
+    assert local_p["footprint_padding"] == pytest.approx(0.03)
+    assert "robot_radius" in global_p
+
+    circ_text = _base_profile_text().replace(
+        "polygon = [[0.2, 0.15], [0.2, -0.15], [-0.2, -0.15], [-0.2, 0.15]]",
+        "radius = 0.22",
+    )
+    circ_file = _write(tmp_path / "circ.toml", circ_text)
+    circ_overlay = generate_nav2_overlay(load_profile(circ_file, sensors_dir=s_dir, localization_dir=l_dir))
+    circ_local = circ_overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    assert circ_local["robot_radius"] == pytest.approx(0.22)
+    assert "inflation_layer" not in circ_local
+
+
