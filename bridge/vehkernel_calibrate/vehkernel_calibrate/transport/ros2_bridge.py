@@ -8,12 +8,15 @@ import time
 from typing import Any
 
 import rclpy
+from geometry_msgs.msg import TwistStamped
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, ListParameters, SetParameters
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import Imu, JointState, MagneticField
-from vehkernel_msgs.msg import ManualControlInput, ParameterStatus
+from std_srvs.srv import SetBool
+from vehkernel_msgs.msg import ManualControlInput, ParameterStatus, VehicleStatus
+from vehkernel_msgs.srv import ActuatorPulse, SetMode
 
 from .base import TELEMETRY_TOPICS, TelemetryCallback
 
@@ -30,6 +33,10 @@ class Ros2BridgeTransport:
         self._list_client: Any = None
         self._get_client: Any = None
         self._set_client: Any = None
+        self._mode_client: Any = None
+        self._arm_client: Any = None
+        self._pulse_client: Any = None
+        self._cmd_vel_pub: Any = None
         self._param_types: dict[str, int] = {}
         self._callbacks: dict[str, list[TelemetryCallback]] = {t: [] for t in TELEMETRY_TOPICS}
         self._param_status_seq = 0
@@ -48,6 +55,10 @@ class Ros2BridgeTransport:
         self._list_client = self._node.create_client(ListParameters, f"{self._bridge_prefix}/list_parameters")
         self._get_client = self._node.create_client(GetParameters, f"{self._bridge_prefix}/get_parameters")
         self._set_client = self._node.create_client(SetParameters, f"{self._bridge_prefix}/set_parameters")
+        self._mode_client = self._node.create_client(SetMode, "/vehkernel/set_mode")
+        self._arm_client = self._node.create_client(SetBool, "/vehkernel/arm")
+        self._pulse_client = self._node.create_client(ActuatorPulse, "/vehkernel/actuator_pulse")
+        self._cmd_vel_pub = self._node.create_publisher(TwistStamped, "/cmd_vel", 10)
 
         reliable = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
         self._node.create_subscription(
@@ -72,6 +83,12 @@ class Ros2BridgeTransport:
             ParameterStatus,
             "/vehkernel/parameter_status",
             self._on_param_status,
+            reliable,
+        )
+        self._node.create_subscription(
+            VehicleStatus,
+            "/vehkernel/vehicle_status",
+            lambda m: self._dispatch("vehicle_status", m),
             reliable,
         )
 
@@ -206,3 +223,34 @@ class Ros2BridgeTransport:
                 return True
             self.poll(min(0.05, max(0.005, deadline - time.monotonic())))
         return False
+
+    def set_mode(self, mode_name: str) -> None:
+        req = SetMode.Request(mode_name=str(mode_name))
+        resp = self._call(self._mode_client, req, timeout_s=5.0)
+        if not resp.accepted:
+            raise RuntimeError(f"Mode '{mode_name}' refused: {resp.reason}")
+
+    def arm(self, armed: bool) -> None:
+        req = SetBool.Request(data=bool(armed))
+        resp = self._call(self._arm_client, req, timeout_s=5.0)
+        if not resp.success:
+            raise RuntimeError(f"Arm({armed}) refused: {resp.message}")
+
+    def send_actuator_pulse(self, output_index: int, duty: float, duration_ms: int) -> None:
+        req = ActuatorPulse.Request(
+            output_index=int(output_index),
+            duty=float(duty),
+            duration_ms=int(duration_ms),
+        )
+        resp = self._call(self._pulse_client, req, timeout_s=5.0)
+        if not resp.accepted:
+            raise RuntimeError(f"ActuatorPulse refused: {resp.message}")
+
+    def send_body_velocity(self, vx: float, yaw_rate: float) -> None:
+        if self._node is None or self._cmd_vel_pub is None:
+            raise RuntimeError("Ros2BridgeTransport is not connected")
+        msg = TwistStamped()
+        msg.header.stamp = self._node.get_clock().now().to_msg()
+        msg.twist.linear.x = float(vx)
+        msg.twist.angular.z = -float(yaw_rate)
+        self._cmd_vel_pub.publish(msg)

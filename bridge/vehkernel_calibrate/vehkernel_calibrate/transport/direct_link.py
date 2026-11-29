@@ -52,6 +52,7 @@ _LINK_TO_CANONICAL_TOPIC = {
     "wheel_encoders": "wheel_encoders",
     "manual_control_input": "manual_control_input",
     "parameter_status": "parameter_status",
+    "vehicle_status": "vehicle_status",
 }
 
 
@@ -80,6 +81,7 @@ class DirectLinkTransport:
         self._param_status_seq = 0
         self._dirty_seq: int | None = None
         self._last_param_status: Any = None
+        self._pulse_seq = 0
 
     def connect(self, timeout_s: float = 10.0) -> None:
         _ensure_vklink_on_path()
@@ -185,3 +187,50 @@ class DirectLinkTransport:
                 return True
             self.poll(min(0.05, max(0.005, deadline - time.monotonic())))
         return False
+
+    def set_mode(self, mode_name: str) -> None:
+        if self._monitor is None:
+            raise RuntimeError("DirectLinkTransport is not connected")
+        from vklink.enums import Mode  # noqa: PLC0415
+
+        key = mode_name.strip().upper()
+        if key not in Mode.__members__:
+            raise ValueError(f"Unknown mode '{mode_name}'")
+        reply = self._monitor.request_mode(int(Mode[key]), 3.0)
+        if reply is None:
+            raise TimeoutError(f"Timed out requesting mode '{mode_name}'")
+        if reply.refused:
+            raise RuntimeError(f"Mode '{mode_name}' refused: {reply.reason_text}")
+
+    def arm(self, armed: bool) -> None:
+        if self._monitor is None:
+            raise RuntimeError("DirectLinkTransport is not connected")
+        reply = self._monitor.request_arming(bool(armed), 3.0)
+        if reply is None:
+            raise TimeoutError(f"Timed out requesting arm={armed}")
+        if reply.refused:
+            raise RuntimeError(f"Arm({armed}) refused: {reply.reason_text}")
+
+    def send_actuator_pulse(self, output_index: int, duty: float, duration_ms: int) -> None:
+        if self._monitor is None:
+            raise RuntimeError("DirectLinkTransport is not connected")
+        self._pulse_seq = (self._pulse_seq % 65535) + 1
+        pulse_cls = self._monitor.messages.BY_NAME["actuator_pulse"]
+        self._monitor.send_topic(
+            "actuator_pulse",
+            pulse_cls(
+                output_index=int(output_index),
+                duty=float(duty),
+                duration_ms=int(duration_ms),
+                sequence=self._pulse_seq,
+            ),
+        )
+
+    def send_body_velocity(self, vx: float, yaw_rate: float) -> None:
+        if self._monitor is None:
+            raise RuntimeError("DirectLinkTransport is not connected")
+        sp_cls = self._monitor.messages.BY_NAME["body_velocity_setpoint"]
+        self._monitor.send_topic(
+            "body_velocity_setpoint",
+            sp_cls(vx=float(vx), vy=0.0, yaw_rate=float(yaw_rate)),
+        )

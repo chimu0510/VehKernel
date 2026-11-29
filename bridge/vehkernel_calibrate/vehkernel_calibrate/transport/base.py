@@ -14,6 +14,7 @@ TELEMETRY_TOPICS = (
     "wheel_encoders",
     "manual_control_input",
     "parameter_status",
+    "vehicle_status",
 )
 
 
@@ -35,3 +36,11 @@ class McuTransport(Protocol):
     def poll(self, timeout_s: float = 0.05) -> None: ...
 
     def wait_flash_saved(self, timeout_s: float = 5.0) -> bool: ...
+
+    def set_mode(self, mode_name: str) -> None: ...
+
+    def arm(self, armed: bool) -> None: ...
+
+    def send_actuator_pulse(self, output_index: int, duty: float, duration_ms: int) -> None: ...
+
+    def send_body_velocity(self, vx: float, yaw_rate: float) -> None: ...
