@@ -374,8 +374,8 @@ std::optional<ParamMeta> parse_entry(const JsonObject& obj, std::string& error)
                 meta.max_int = *max_i;
             }
         } else {
-            const float min_f = static_cast<float>(*min_val->as_number());
-            const float max_f = static_cast<float>(*max_val->as_number());
+            const auto min_f = static_cast<float>(*min_val->as_number());
+            const auto max_f = static_cast<float>(*max_val->as_number());
             if (std::isfinite(min_f) && std::isfinite(max_f) && min_f <= max_f) {
                 meta.has_range = true;
                 meta.min_float = min_f;
