@@ -189,8 +189,8 @@ tools/setup/vk_setup.py --role <dev|flash|companion|desktop> --check
 - **Cause:** Even when on-board `/odom` runs smoothly at 50 Hz and CPU has ample headroom, Wi-Fi power-save mode on the companion computer (`iw dev wlan0 get power_save` reports `Power save: on`) buffers UDP packets and delivers them in bursts with 0.5–1.5 s latency spikes. Subscribing to full `PointCloud2` (`/front_camera/points`, ~1.2 MB/frame) over Wi-Fi compounds the issue through UDP IP fragmentation, and `slam_toolbox` only republishes `/map` every `map_update_interval` (default 2.0 s).
 - **Fix:**
   1. Disable Wi-Fi power save on the companion computer (`sudo iw dev wlan0 set power_save off`) and persist `wifi.powersave = 2` in `/etc/NetworkManager/conf.d/wifi-powersave-off.conf` ([Hardware notes](navigation.md#hardware-notes-raspberry-pi-5)).
-  2. In desktop RViz2, uncheck **Front Depth Cloud** when monitoring over Wi-Fi (on-board Nav2 `voxel_layer` obstacle avoidance still runs locally).
-  3. If desktop `/odom` still drops below the on-board 50 Hz rate on a noisy Wi-Fi link, switch both machines to CycloneDDS (`sudo apt install ros-jazzy-rmw-cyclonedds-cpp`, `export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`).
+  2. Keep **Front Depth Cloud** disabled in desktop RViz2 when monitoring over Wi-Fi (it is disabled by default in `navigation.rviz`; on-board Nav2 `voxel_layer` obstacle avoidance still runs locally).
+  3. Raise the Linux UDP receive/send buffers on both machines (`net.core.rmem_default=8388608`, `net.core.rmem_max=16777216`, `net.core.wmem_default=8388608`, `net.core.wmem_max=16777216` in `/etc/sysctl.d/99-ros2-udp.conf`) and switch both machines—including `~/.config/vehkernel/bridge.env` on the companion computer—to CycloneDDS (`ros-jazzy-rmw-cyclonedds-cpp`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`) with `<AllowMulticast>spdp</AllowMulticast>` so topic traffic uses Wi-Fi unicast.
 
 ### SLAM map warps rectangular rooms or robot heading looks tilted against walls
 

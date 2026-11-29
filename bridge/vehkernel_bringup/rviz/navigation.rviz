@@ -97,7 +97,7 @@ Visualization Manager:
       Decay Time: 0
     - Class: rviz_default_plugins/PointCloud2
       Name: Front Depth Cloud
-      Enabled: true
+      Enabled: false
       Alpha: 0.75
       Topic:
         Value: /front_camera/points
