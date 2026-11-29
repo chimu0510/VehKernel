@@ -377,6 +377,19 @@ class CalibrationSession:
                 )
             ]
 
+        runner = self._runners.get(action.step_id)
+        if runner is not None and hasattr(runner, "on_commit"):
+            try:
+                runner.on_commit(ctx)
+            except (OSError, ValueError) as exc:
+                return [
+                    Error(
+                        step_id=action.step_id,
+                        code="commit_failed",
+                        message=str(exc),
+                    )
+                ]
+
         self._active = None
         events: list[SessionEvent] = []
         if action.step_id == NOOP_TEST_STEP_ID:

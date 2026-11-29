@@ -10,7 +10,7 @@ A colcon package, `vehkernel_bringup` in `bridge/`, holds a profile loader, the 
 - One `[[sensor]]` table per sensor: a name, a model, the interface settings (serial device and baud rate, IP address and port, or USB serial number), the mount pose from `base_link` (x, y, z in metres, roll, pitch, yaw in degrees, in forward-left-up as REP 103), and its roles (`slam`, `localization`, `obstacle`).
 - `[localization]`: the backend and its mode (for example mapping or localization), and the map to load where the backend needs one.
 
-The profiles shipped with the repository live in `bridge/vehkernel_bringup/vehicles/`; a user passes their own with `vehicle:=<path>`.
+The profiles shipped with the repository live in `bridge/vehkernel_bringup/vehicles/`; user-owned profiles live in `~/.config/vehkernel/vehicles/`. Passing a bare vehicle name (`vehicle:=<name>`) resolves `~/.config/vehkernel/vehicles/<name>.toml` before the shipped `vehicles/<name>.toml` (ADR-0030), so calibrated extrinsics written by `vehkernel_calibrate` take precedence without modifying the repository checkout; passing an explicit path (`vehicle:=<path>`) loads that file directly.
 
 **Sensor classes** fix what every sensor of a kind publishes (topic and message type), so that Nav2 and the localization see the same thing whichever model sits on the vehicle. A sensor named `<name>` publishes in the frame `<name>_link`, or in frames under it that its driver publishes itself, such as a camera's optical frames:
 

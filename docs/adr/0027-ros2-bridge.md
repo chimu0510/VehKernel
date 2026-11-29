@@ -10,6 +10,7 @@ The Bridge (ADR-0003) runs on the companion computer and turns one Link into ROS
 - **Time**: every message the Bridge publishes is stamped with the MCU's sample time, converted to the companion computer's clock with the offset from the protocol's time synchronization (ADR-0002).
 - **Compatibility**: the Bridge compares schema hashes per topic (ADR-0006). It disables a topic whose hash differs, reports it, and refuses the connection only when a topic marked `@required` differs.
 - **Setpoints**: the Bridge is one more Link host. It requests `COMPANION` (ADR-0005), so the Link it uses becomes the source in control, and its setpoints go through setpoint arbitration like any Link's.
+- **Parameters and calibration telemetry (ADR-0012, ADR-0030)**: on handshake, the Bridge declares MCU parameters as ROS2 parameters on `/bridge`, forwarding validation/rejection from the MCU and publishing `/vehkernel/parameter_status` (`vehkernel_msgs/ParameterStatus`) at 1 Hz so host tools can confirm Flash persistence (`unsaved == 0`). It also forwards `/vehkernel/mag` (`sensor_msgs/MagneticField`), `/vehkernel/wheel_encoders` (`sensor_msgs/JointState`), `/vehkernel/manual_control_input` (`vehkernel_msgs/ManualControlInput`), and exposes `/vehkernel/actuator_pulse` (`vehkernel_msgs/srv/ActuatorPulse`) for bounded open-loop motor calibration in `TEST` mode.
 
 ## Considered Options
 

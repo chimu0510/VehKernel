@@ -19,6 +19,7 @@ from vehkernel_bringup.profile import (
     generate_nav2_overlay,
     load_localization_descriptor,
     load_profile,
+    resolve_vehicle_profile_path as _resolve_profile_path,
 )
 
 
@@ -34,10 +35,7 @@ def parse_bool_arg(value: str) -> bool:
 
 def resolve_vehicle_profile_path(vehicle: str) -> Path:
     """Resolve a vehicle name (e.g. 'sitl') or explicit .toml path."""
-    candidate = Path(vehicle).expanduser()
-    if candidate.is_file() or "/" in vehicle or vehicle.endswith(".toml"):
-        return candidate.resolve()
-    return package_share_dir() / "vehicles" / f"{vehicle}.toml"
+    return _resolve_profile_path(vehicle, shipped_dir=package_share_dir() / "vehicles")
 
 
 def load_vehicle_profile(

@@ -115,6 +115,12 @@ class Ros2BridgeTransport:
             raise ValueError(f"Unsupported telemetry topic: {topic}")
         self._callbacks[topic].append(callback)
 
+    def subscribe_topic(self, topic_name: str, msg_type: Any, callback: TelemetryCallback) -> Any:
+        """Subscribes to an arbitrary ROS2 topic on the transport's node."""
+        if self._node is None:
+            raise RuntimeError("Ros2BridgeTransport is not connected")
+        return self._node.create_subscription(msg_type, topic_name, callback, qos_profile_sensor_data)
+
     def poll(self, timeout_s: float = 0.05) -> None:
         if self._executor is None:
             raise RuntimeError("Ros2BridgeTransport is not connected")

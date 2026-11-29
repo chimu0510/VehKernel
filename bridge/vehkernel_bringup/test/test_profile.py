@@ -20,6 +20,7 @@ from vehkernel_bringup.profile import (  # noqa: E402
     generate_urdf,
     load_localization_descriptor,
     load_profile,
+    resolve_vehicle_profile_path,
 )
 
 _SITL_PROFILE = _PKG_ROOT / "vehicles" / "sitl.toml"
@@ -410,4 +411,26 @@ def test_shipped_localization_descriptors_load_cleanly() -> None:
         desc = load_localization_descriptor(path)
         assert desc.backend == path.stem
         assert desc.default_mode in desc.modes
+
+
+def test_resolve_vehicle_profile_prefers_user_dir_over_shipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "home"
+    user_dir = fake_home / ".config" / "vehkernel" / "vehicles"
+    shipped_dir = tmp_path / "shipped" / "vehicles"
+    shipped_file = _write(shipped_dir / "wheeltec-4wd-diff.toml", _base_profile_text())
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+
+    # Falls back to shipped when user override does not exist.
+    assert resolve_vehicle_profile_path("wheeltec-4wd-diff", shipped_dir=shipped_dir) == shipped_file
+
+    # Prefers ~/.config/vehkernel/vehicles/<name>.toml once present.
+    user_file = _write(user_dir / "wheeltec-4wd-diff.toml", _base_profile_text())
+    assert resolve_vehicle_profile_path("wheeltec-4wd-diff", shipped_dir=shipped_dir) == user_file
+
+    # Explicit path bypasses bare-name lookup.
+    explicit = _write(tmp_path / "custom.toml", _base_profile_text())
+    assert resolve_vehicle_profile_path(str(explicit), shipped_dir=shipped_dir) == explicit.resolve()
 

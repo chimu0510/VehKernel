@@ -945,3 +945,34 @@ def generate_nav2_overlay(
     if user_overrides:
         overlay = _deep_merge(overlay, user_overrides)
     return overlay
+
+
+def user_vehicles_dir() -> Path:
+    """Return the user-owned vehicle profile directory (~/.config/vehkernel/vehicles)."""
+    return Path.home() / ".config" / "vehkernel" / "vehicles"
+
+
+def resolve_vehicle_profile_path(
+    vehicle: str,
+    *,
+    user_dir: Path | None = None,
+    shipped_dir: Path | None = None,
+) -> Path:
+    """Resolve a vehicle name (e.g. 'sitl') or explicit .toml path.
+
+    For a bare vehicle name, checks ~/.config/vehkernel/vehicles/<name>.toml
+    before the shipped vehicles/<name>.toml directory (ADR-0029, ADR-0030).
+    """
+    candidate = Path(vehicle).expanduser()
+    if candidate.is_file() or "/" in vehicle or vehicle.endswith(".toml"):
+        return candidate.resolve()
+
+    resolved_user_dir = user_dir if user_dir is not None else user_vehicles_dir()
+    user_candidate = resolved_user_dir / f"{vehicle}.toml"
+    if user_candidate.is_file():
+        return user_candidate
+
+    resolved_shipped_dir = (
+        shipped_dir if shipped_dir is not None else Path(__file__).resolve().parent.parent / "vehicles"
+    )
+    return resolved_shipped_dir / f"{vehicle}.toml"
