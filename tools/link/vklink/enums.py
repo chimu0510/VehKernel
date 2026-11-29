@@ -38,6 +38,10 @@ class ArmingResult(enum.IntEnum):
     UNEXPECTED_RESET = 11  # the last reset was a watchdog or fault reset (ADR-0005)
     RC_NOT_CONNECTED = 12  # MANUAL: the remote control is not connected
     STICKS_NOT_CENTRED = 13  # MANUAL: a stick is off centre
+    IMU_NOT_CALIBRATED = 14  # COM_ARM_CHECK CAL_IMU: gyro, accel or trim uncalibrated or stale
+    MAG_NOT_CALIBRATED = 15  # COM_ARM_CHECK CAL_MAG: magnetometer uncalibrated or stale
+    MOT_NOT_CALIBRATED = 16  # COM_ARM_CHECK CAL_MOT: motor/wheel mapping uncalibrated or stale
+    RC_NOT_CALIBRATED = 17  # COM_ARM_CHECK CAL_RC: remote control uncalibrated or stale
 
 
 class BringupCase(enum.IntEnum):

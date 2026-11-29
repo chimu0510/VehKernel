@@ -31,8 +31,23 @@ void RemoteControlTask::run()
     const Input input{.connected = core::rc_connected(input_message_, now, timeout_us),
                       .sticks = input_message_.sticks,
                       .buttons = input_message_.buttons};
-    const Settings settings{.vx_max = params::man.vx_max, .yaw_max = params::man.yaw_max,
-                            .deadzone = params::man.deadzone};
+    const Settings settings{
+        .vx_max = params::man.vx_max,
+        .yaw_max = params::man.yaw_max,
+        .deadzone = params::man.deadzone,
+        .axes = {{
+            {.min = params::rc.rc1_min, .trim = params::rc.rc1_trim, .max = params::rc.rc1_max,
+             .reversed = params::rc.rc1_rev != 0},
+            {.min = params::rc.rc2_min, .trim = params::rc.rc2_trim, .max = params::rc.rc2_max,
+             .reversed = params::rc.rc2_rev != 0},
+            {.min = params::rc.rc3_min, .trim = params::rc.rc3_trim, .max = params::rc.rc3_max,
+             .reversed = params::rc.rc3_rev != 0},
+            {.min = params::rc.rc4_min, .trim = params::rc.rc4_trim, .max = params::rc.rc4_max,
+             .reversed = params::rc.rc4_rev != 0},
+        }},
+        .map_vx = params::rc.map_vx,
+        .map_yaw = params::rc.map_yaw,
+    };
     const Result result = remote_control_.step(now, input, mode_, in_control_, settings);
     for (std::size_t i = 0; i < result.request_count; ++i) {
         ++sequence_;

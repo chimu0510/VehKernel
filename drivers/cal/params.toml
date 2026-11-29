@@ -52,3 +52,129 @@ default = 1.0
 min = 0.5
 max = 2.0
 description = "Magnetometer soft-iron Z scale factor in the body frame."
+
+[[param]]
+name = "CAL_ACC_XOFF"
+type = "FLOAT"
+default = 0.0
+min = -5.0
+max = 5.0
+unit = "m/s^2"
+description = "Accelerometer X offset in the board frame."
+
+[[param]]
+name = "CAL_ACC_YOFF"
+type = "FLOAT"
+default = 0.0
+min = -5.0
+max = 5.0
+unit = "m/s^2"
+description = "Accelerometer Y offset in the board frame."
+
+[[param]]
+name = "CAL_ACC_ZOFF"
+type = "FLOAT"
+default = 0.0
+min = -5.0
+max = 5.0
+unit = "m/s^2"
+description = "Accelerometer Z offset in the board frame."
+
+[[param]]
+name = "CAL_ACC_XSCALE"
+type = "FLOAT"
+default = 1.0
+min = 0.5
+max = 2.0
+description = "Accelerometer X scale factor in the board frame."
+
+[[param]]
+name = "CAL_ACC_YSCALE"
+type = "FLOAT"
+default = 1.0
+min = 0.5
+max = 2.0
+description = "Accelerometer Y scale factor in the board frame."
+
+[[param]]
+name = "CAL_ACC_ZSCALE"
+type = "FLOAT"
+default = 1.0
+min = 0.5
+max = 2.0
+description = "Accelerometer Z scale factor in the board frame."
+
+[[param]]
+name = "CAL_GYR_XOFF"
+type = "FLOAT"
+default = 0.0
+min = -0.5
+max = 0.5
+unit = "rad/s"
+description = "Gyroscope X bias offset in the board frame."
+
+[[param]]
+name = "CAL_GYR_YOFF"
+type = "FLOAT"
+default = 0.0
+min = -0.5
+max = 0.5
+unit = "rad/s"
+description = "Gyroscope Y bias offset in the board frame."
+
+[[param]]
+name = "CAL_GYR_ZOFF"
+type = "FLOAT"
+default = 0.0
+min = -0.5
+max = 0.5
+unit = "rad/s"
+description = "Gyroscope Z bias offset in the board frame."
+
+[[param]]
+name = "CAL_GYR_FP"
+type = "INT32"
+default = 0
+min = 0
+max = 2147483647
+description = "Gyroscope calibration fingerprint; 0 means uncalibrated."
+
+[[param]]
+name = "CAL_ACC_FP"
+type = "INT32"
+default = 0
+min = 0
+max = 2147483647
+description = "Accelerometer calibration fingerprint; 0 means uncalibrated."
+
+[[param]]
+name = "CAL_TRIM_FP"
+type = "INT32"
+default = 0
+min = 0
+max = 2147483647
+description = "Board trim calibration fingerprint; 0 means uncalibrated."
+
+[[param]]
+name = "CAL_MAG_FP"
+type = "INT32"
+default = 0
+min = 0
+max = 2147483647
+description = "Magnetometer calibration fingerprint; 0 means uncalibrated."
+
+[[param]]
+name = "CAL_MOT_FP"
+type = "INT32"
+default = 0
+min = 0
+max = 2147483647
+description = "Motor and wheel mapping calibration fingerprint; 0 means uncalibrated."
+
+[[param]]
+name = "CAL_RC_FP"
+type = "INT32"
+default = 0
+min = 0
+max = 2147483647
+description = "Remote control calibration fingerprint; 0 means uncalibrated."

@@ -47,6 +47,7 @@
 #include <vk/msg/imu_sample.hpp>
 #include <vk/msg/local_menu.hpp>
 #include <vk/msg/manual_control_input.hpp>
+#include <vk/msg/parameter_update.hpp>
 #include <vk/msg/vehicle_attitude.hpp>
 #include <vk/msg/vehicle_command.hpp>
 #include <vk/msg/vehicle_command_ack.hpp>
@@ -92,12 +93,20 @@ private:
     [[nodiscard]] core::RebootResult request_reboot(std::uint64_t now_us, std::uint8_t action);
     [[nodiscard]] core::RestartEstimatorsResult request_restart_estimators(std::uint64_t now_us);
     void follow_setpoints();
+    void recompute_fingerprints();
     void publish(std::uint64_t now_us, const State& state);
     void publish_checks(std::uint64_t now_us);
 
     Config config_;
     Commander commander_;
     core::Subscription<msg::VehicleCommand> commands_{0};
+    core::Subscription<msg::ParameterUpdate> parameter_updates_{0};
+    std::int32_t recomputed_gyr_fp_ = 0;
+    std::int32_t recomputed_acc_fp_ = 0;
+    std::int32_t recomputed_trim_fp_ = 0;
+    std::int32_t recomputed_mag_fp_ = 0;
+    std::int32_t recomputed_mot_fp_ = 0;
+    std::int32_t recomputed_rc_fp_ = 0;
     core::Publication<msg::VehicleCommandAck> ack_publication_;
     core::Subscription<msg::ImuSample> imu_{0};
     core::Subscription<msg::ActuatorSetpoint> setpoint_{0};

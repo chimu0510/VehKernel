@@ -16,3 +16,7 @@ REBOOTING = 10                                # a reboot was accepted and is abo
 UNEXPECTED_RESET = 11      @short RESET       # the last reset was a watchdog or fault reset (ADR-0005)
 RC_NOT_CONNECTED = 12      @short RC          # MANUAL: the remote control is not connected
 STICKS_NOT_CENTRED = 13    @short STICKS      # MANUAL: a stick is off centre
+IMU_NOT_CALIBRATED = 14    @short CAL_IMU     # COM_ARM_CHECK CAL_IMU: gyro, accel or trim uncalibrated or stale
+MAG_NOT_CALIBRATED = 15    @short CAL_MAG     # COM_ARM_CHECK CAL_MAG: magnetometer uncalibrated or stale
+MOT_NOT_CALIBRATED = 16    @short CAL_MOT     # COM_ARM_CHECK CAL_MOT: motor/wheel mapping uncalibrated or stale
+RC_NOT_CALIBRATED = 17     @short CAL_RC      # COM_ARM_CHECK CAL_RC: remote control uncalibrated or stale

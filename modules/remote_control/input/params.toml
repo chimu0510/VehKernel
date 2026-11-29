@@ -12,3 +12,155 @@ min = 0.1
 max = 5.0
 unit = "s"
 description = "The remote control counts as lost after this long without input; in MANUAL the vehicle then stops and disarms."
+
+[[param]]
+name = "RC1_MIN"
+type = "FLOAT"
+default = -1.0
+min = -1.0
+max = 1.0
+description = "Minimum value of stick axis 1 (left stick X)."
+
+[[param]]
+name = "RC1_TRIM"
+type = "FLOAT"
+default = 0.0
+min = -1.0
+max = 1.0
+description = "Centre trim value of stick axis 1 (left stick X)."
+
+[[param]]
+name = "RC1_MAX"
+type = "FLOAT"
+default = 1.0
+min = -1.0
+max = 1.0
+description = "Maximum value of stick axis 1 (left stick X)."
+
+[[param]]
+name = "RC1_REV"
+type = "INT32"
+default = "NORMAL"
+values = [
+  { name = "NORMAL", value = 0 },
+  { name = "REVERSED", value = 1 },
+]
+description = "Direction reversal of stick axis 1 (left stick X)."
+
+[[param]]
+name = "RC2_MIN"
+type = "FLOAT"
+default = -1.0
+min = -1.0
+max = 1.0
+description = "Minimum value of stick axis 2 (left stick Y)."
+
+[[param]]
+name = "RC2_TRIM"
+type = "FLOAT"
+default = 0.0
+min = -1.0
+max = 1.0
+description = "Centre trim value of stick axis 2 (left stick Y)."
+
+[[param]]
+name = "RC2_MAX"
+type = "FLOAT"
+default = 1.0
+min = -1.0
+max = 1.0
+description = "Maximum value of stick axis 2 (left stick Y)."
+
+[[param]]
+name = "RC2_REV"
+type = "INT32"
+default = "NORMAL"
+values = [
+  { name = "NORMAL", value = 0 },
+  { name = "REVERSED", value = 1 },
+]
+description = "Direction reversal of stick axis 2 (left stick Y)."
+
+[[param]]
+name = "RC3_MIN"
+type = "FLOAT"
+default = -1.0
+min = -1.0
+max = 1.0
+description = "Minimum value of stick axis 3 (right stick X)."
+
+[[param]]
+name = "RC3_TRIM"
+type = "FLOAT"
+default = 0.0
+min = -1.0
+max = 1.0
+description = "Centre trim value of stick axis 3 (right stick X)."
+
+[[param]]
+name = "RC3_MAX"
+type = "FLOAT"
+default = 1.0
+min = -1.0
+max = 1.0
+description = "Maximum value of stick axis 3 (right stick X)."
+
+[[param]]
+name = "RC3_REV"
+type = "INT32"
+default = "NORMAL"
+values = [
+  { name = "NORMAL", value = 0 },
+  { name = "REVERSED", value = 1 },
+]
+description = "Direction reversal of stick axis 3 (right stick X)."
+
+[[param]]
+name = "RC4_MIN"
+type = "FLOAT"
+default = -1.0
+min = -1.0
+max = 1.0
+description = "Minimum value of stick axis 4 (right stick Y)."
+
+[[param]]
+name = "RC4_TRIM"
+type = "FLOAT"
+default = 0.0
+min = -1.0
+max = 1.0
+description = "Centre trim value of stick axis 4 (right stick Y)."
+
+[[param]]
+name = "RC4_MAX"
+type = "FLOAT"
+default = 1.0
+min = -1.0
+max = 1.0
+description = "Maximum value of stick axis 4 (right stick Y)."
+
+[[param]]
+name = "RC4_REV"
+type = "INT32"
+default = "NORMAL"
+values = [
+  { name = "NORMAL", value = 0 },
+  { name = "REVERSED", value = 1 },
+]
+description = "Direction reversal of stick axis 4 (right stick Y)."
+
+[[param]]
+name = "RC_MAP_VX"
+type = "INT32"
+default = 2
+min = 1
+max = 4
+description = "Stick axis (1 to 4) mapped to forward velocity."
+
+[[param]]
+name = "RC_MAP_YAW"
+type = "INT32"
+default = 3
+min = 1
+max = 4
+description = "Stick axis (1 to 4) mapped to yaw rate."

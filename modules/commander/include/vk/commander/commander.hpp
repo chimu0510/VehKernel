@@ -47,9 +47,9 @@ namespace vk::commander {
 
 // The commander's parameters (COM_*), as the work item reads them.
 struct Settings {
-    std::uint32_t arm_check = core::arm_checks::all;  // COM_ARM_CHECK
-    float setpoint_timeout_s = 0.5F;                   // COM_SP_TIMEOUT
-    float disarm_idle_s = 10.0F;                       // COM_DISARM_IDLE
+    std::uint32_t arm_check = core::arm_checks::actuator_power;  // COM_ARM_CHECK
+    float setpoint_timeout_s = 0.5F;                              // COM_SP_TIMEOUT
+    float disarm_idle_s = 10.0F;                                  // COM_DISARM_IDLE
 };
 
 // What one control cycle observed.
@@ -63,6 +63,11 @@ struct Inputs {
     bool local_menu_open = false;               // the local menu is open (ADR-0022)
     bool remote_control_connected = false;      // a remote control reports
     bool sticks_centred = false;                // its sticks are inside the deadband
+    bool cal_imu_valid = false;                 // CAL_GYR_FP, CAL_ACC_FP and CAL_TRIM_FP match
+    bool cal_mag_valid = false;                 // CAL_MAG_FP matches
+    bool mag_check_applicable = true;           // false when EKF_MAG_TYPE == OFF
+    bool cal_mot_valid = false;                 // CAL_MOT_FP matches
+    bool cal_rc_valid = false;                  // CAL_RC_FP matches
     std::uint64_t last_setpoint_us = 0;         // when the last setpoint was accepted, 0 for never
     std::uint32_t output_watchdog_trips = 0;    // times the platform's output watchdog turned the outputs off
     core::ResetReport reset_report{};           // what caused the last reset, read at boot
@@ -106,7 +111,9 @@ struct ArmingChecks {
                                    ArmingResult::RcNotConnected,     ArmingResult::SticksNotCentred,
                                    ArmingResult::SetpointsActive,    ArmingResult::BringupRunning,
                                    ArmingResult::ActuatorPowerOff,   ArmingResult::ActuatorsNotStarted,
-                                   ArmingResult::LocalMenuOpen,      ArmingResult::UnexpectedReset};
+                                   ArmingResult::LocalMenuOpen,      ArmingResult::UnexpectedReset,
+                                   ArmingResult::ImuNotCalibrated,   ArmingResult::MagNotCalibrated,
+                                   ArmingResult::MotNotCalibrated,   ArmingResult::RcNotCalibrated};
         for (const ArmingResult check : order) {
             if ((failing & (1U << static_cast<std::uint8_t>(check))) != 0U) {
                 return check;

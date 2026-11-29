@@ -31,11 +31,14 @@ namespace vk::remote_control {
 
 using estimation::Twist;
 
-// The MAN_* parameters.
+// The MAN_* and RC_* parameters.
 struct Settings {
     float vx_max = 0.5F;     // MAN_VX_MAX [m/s]
     float yaw_max = 1.0F;    // MAN_YAW_MAX [rad/s]
     float deadzone = 0.08F;  // MAN_DEADZONE
+    std::array<core::RcAxisConfig, 4> axes{};
+    std::int32_t map_vx = 2;   // RC_MAP_VX (1-based)
+    std::int32_t map_yaw = 3;  // RC_MAP_YAW (1-based)
 };
 
 // The remote control's input this cycle.

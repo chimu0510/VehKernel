@@ -92,7 +92,7 @@ private:
 
     hal::I2cDevice device_;
     Config config_;
-    hal::RotationMatrix to_body_;  // sensor frame to body frame
+    hal::RotationMatrix to_board_;  // sensor frame to board frame
     core::Publication<msg::ImuSample> publication_;
 #if defined(CONFIG_DRIVER_ICM20948_MAG)
     core::Publication<msg::MagnetometerSample> mag_publication_;

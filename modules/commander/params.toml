@@ -11,8 +11,12 @@ type = "INT32"
 default = 1
 bits = [
   { name = "ACT_POWER", bit = 0 },
+  { name = "CAL_IMU", bit = 1 },
+  { name = "CAL_MAG", bit = 2 },
+  { name = "CAL_MOT", bit = 3 },
+  { name = "CAL_RC", bit = 4 },
 ]
-description = "Arming checks of hardware state; a cleared bit skips that check. ACT_POWER: actuator power must be present to arm, and losing it disarms, on boards that sense it."
+description = "Arming checks that can be skipped; a cleared bit skips that check. ACT_POWER: actuator power sense. CAL_IMU/CAL_MAG/CAL_MOT/CAL_RC: valid calibration fingerprints."
 locked_when_armed = true
 
 [[param]]

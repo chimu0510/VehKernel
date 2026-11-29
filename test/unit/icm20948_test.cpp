@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <numbers>
 #include <string_view>
@@ -60,6 +61,18 @@ protected:
         vk::params::cal.mag_xscale = 1.0F;
         vk::params::cal.mag_yscale = 1.0F;
         vk::params::cal.mag_zscale = 1.0F;
+        vk::params::cal.acc_xoff = 0.0F;
+        vk::params::cal.acc_yoff = 0.0F;
+        vk::params::cal.acc_zoff = 0.0F;
+        vk::params::cal.acc_xscale = 1.0F;
+        vk::params::cal.acc_yscale = 1.0F;
+        vk::params::cal.acc_zscale = 1.0F;
+        vk::params::cal.gyr_xoff = 0.0F;
+        vk::params::cal.gyr_yoff = 0.0F;
+        vk::params::cal.gyr_zoff = 0.0F;
+        vk::params::sens.trim_roll = 0.0F;
+        vk::params::sens.trim_pitch = 0.0F;
+        vk::params::sens.trim_yaw = 0.0F;
     }
 
     // Runs the driver's work queue for `duration_us`, one period at a time.
@@ -735,6 +748,45 @@ TEST_F(Icm20948Test, MotionImuStillPosesTracksCommandedAttitudes)
         EXPECT_NEAR(sample.accel[1], c.expected_accel[1], 2.0F * accel_lsb);
         EXPECT_NEAR(sample.accel[2], c.expected_accel[2], 2.0F * accel_lsb);
     }
+}
+
+TEST_F(Icm20948Test, AccelAndGyroCalibrationAppliedInBoardFrameThenTrim)
+{
+    Icm20948 imu(vk::hal::I2cDevice(bus, 0x68),
+                 {.instance = 0,
+                  .rotation = vk::hal::Rotation::None,
+                  .board_orientation = vk::hal::Rotation::Yaw90,
+                  .rate_hz = rate_hz},
+                 queue);
+    imu.start();
+    vk::core::Subscription<vk::msg::ImuSample> sub(0);
+    run_for(300'000);
+
+    // Sensor frame (x forward, y left, z up) -> board frame (x forward, y right, z down) via Yaw90:
+    // {2.0, 0, 0} in sensor frame -> {0, 2.0, 0} in board frame.
+    const float raw_ay = 2.0F;
+    const float raw_gy = 0.4F;
+    model.set_accel({raw_ay, 0.0F, 0.0F});
+    model.set_gyro({raw_gy, 0.0F, 0.0F});
+
+    vk::params::cal.acc_yoff = 0.5F;
+    vk::params::cal.acc_yscale = 1.1F;
+    vk::params::cal.gyr_yoff = 0.05F;
+    vk::params::sens.trim_yaw = 5.0F;
+
+    run_for(period_us);
+    vk::msg::ImuSample sample{};
+    ASSERT_GT(drain(sub, sample), 0);
+
+    const float cal_ay = (raw_ay - 0.5F) * 1.1F;
+    const float cal_gy = raw_gy - 0.05F;
+    const float yaw_rad = 5.0F * std::numbers::pi_v<float> / 180.0F;
+    EXPECT_NEAR(sample.accel[0], -cal_ay * std::sin(yaw_rad), 1e-2F);
+    EXPECT_NEAR(sample.accel[1], cal_ay * std::cos(yaw_rad), 1e-2F);
+    EXPECT_NEAR(sample.accel[2], 0.0F, 1e-2F);
+    EXPECT_NEAR(sample.gyro[0], -cal_gy * std::sin(yaw_rad), 1e-2F);
+    EXPECT_NEAR(sample.gyro[1], cal_gy * std::cos(yaw_rad), 1e-2F);
+    EXPECT_NEAR(sample.gyro[2], 0.0F, 1e-2F);
 }
 
 }  // namespace

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <vk/drivers/icm20948.hpp>
 
-#if defined(CONFIG_DRIVER_ICM20948_MAG)
+#include <vk/cal/frame_chain.hpp>
 #include <vk/params/params.hpp>
-#endif
 
 #include <array>
 #include <cstdint>
@@ -144,7 +143,7 @@ std::uint8_t master_odr_exponent(std::uint32_t rate_hz)
 
 Icm20948::Icm20948(const hal::I2cDevice& device, const Config& config, core::WorkQueue& queue)
     : core::WorkItem("icm20948", queue), device_(device), config_(config),
-      to_body_(hal::compose(config.rotation, config.board_orientation)), publication_(config.instance)
+      to_board_(hal::compose(config.rotation, config.board_orientation)), publication_(config.instance)
 #if defined(CONFIG_DRIVER_ICM20948_MAG)
       , mag_publication_(config.instance), mag_status_publication_(config.instance)
 #endif
@@ -266,17 +265,19 @@ void Icm20948::read_mag_fifo(std::uint64_t now)
                 // sensor frame; the sensor frame's y and z axes are in turn opposite to the
                 // board frame (x forward, y right, z down), so the two sign changes cancel:
                 // the AK09916 axes already point in the board frame (ak_x forward, ak_y right,
-                // ak_z down). Then to_body_ (composed of mounting rotation and board
-                // orientation SENS_BOARD_ROT) turns the board frame into the body frame.
+                // ak_z down). Then to_board_ (composed of mounting rotation and board
+                // orientation SENS_BOARD_ROT) turns the sensor frame into the board frame,
+                // followed by CAL_MAG_* calibration and SENS_TRIM_* fine trim into the body frame.
                 const std::array<float, 3> unrotated{ak_x, ak_y, ak_z};
-                const std::array<float, 3> body = to_body_ * unrotated;
+                const std::array<float, 3> board = to_board_ * unrotated;
 
                 const auto& cal = params::cal;
-                const std::array<float, 3> calibrated{
-                    (body[0] - cal.mag_xoff) * cal.mag_xscale,
-                    (body[1] - cal.mag_yoff) * cal.mag_yscale,
-                    (body[2] - cal.mag_zoff) * cal.mag_zscale,
-                };
+                const auto& sens = params::sens;
+                const std::array<float, 3> calibrated = cal::to_body_frame(
+                    board,
+                    {.offset = {cal.mag_xoff, cal.mag_yoff, cal.mag_zoff},
+                     .scale = {cal.mag_xscale, cal.mag_yscale, cal.mag_zscale}},
+                    {.roll = sens.trim_roll, .pitch = sens.trim_pitch, .yaw = sens.trim_yaw});
 
                 msg::MagnetometerSample sample{};
                 sample.timestamp = now;
@@ -514,11 +515,20 @@ void Icm20948::read_sample(std::uint64_t now)
                                     -static_cast<float>(be_word_at(raw, 8)) * gyro_scale,
                                     -static_cast<float>(be_word_at(raw, 10)) * gyro_scale};
 
+    const std::array<float, 3> accel_board = to_board_ * accel;
+    const std::array<float, 3> gyro_board = to_board_ * gyro;
+    const auto& cal = params::cal;
+    const auto& sens = params::sens;
+    const cal::TrimDeg trim{.roll = sens.trim_roll, .pitch = sens.trim_pitch, .yaw = sens.trim_yaw};
+
     msg::ImuSample sample{};
     sample.timestamp = now;
     sample.device_instance = config_.instance;
-    sample.accel = to_body_ * accel;
-    sample.gyro = to_body_ * gyro;
+    sample.accel = cal::to_body_frame(accel_board,
+                                      {.offset = {cal.acc_xoff, cal.acc_yoff, cal.acc_zoff},
+                                       .scale = {cal.acc_xscale, cal.acc_yscale, cal.acc_zscale}},
+                                      trim);
+    sample.gyro = cal::to_body_frame(gyro_board, {.offset = {cal.gyr_xoff, cal.gyr_yoff, cal.gyr_zoff}}, trim);
     sample.temperature = static_cast<float>(be_word_at(raw, 12)) / temp_sensitivity + room_temp_offset_c;
     publication_.publish(sample);
     ++samples_;

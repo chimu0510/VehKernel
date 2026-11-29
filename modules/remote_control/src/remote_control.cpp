@@ -71,9 +71,12 @@ Result RemoteControl::step(std::uint64_t now_us, const Input& input, core::Mode 
         ask(core::Command::Arm, 1);
     }
     if (mode == core::Mode::Manual && in_control == core::remote_control) {
-        result.setpoint = Twist{.vx = settings.vx_max * core::apply_deadzone(input.sticks[1], settings.deadzone),
+        const std::array<float, 4> normalized = core::normalize_sticks(input.sticks, settings.axes);
+        const float vx_stick = core::mapped_stick(normalized, settings.map_vx);
+        const float yaw_stick = core::mapped_stick(normalized, settings.map_yaw);
+        result.setpoint = Twist{.vx = settings.vx_max * core::apply_deadzone(vx_stick, settings.deadzone),
                                 .vy = 0.0F,
-                                .yaw_rate = settings.yaw_max * core::apply_deadzone(input.sticks[2], settings.deadzone)};
+                                .yaw_rate = settings.yaw_max * core::apply_deadzone(yaw_stick, settings.deadzone)};
     }
     return result;
 }

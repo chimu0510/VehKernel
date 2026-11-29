@@ -213,6 +213,26 @@ ArmingChecks Commander::evaluate_arming(std::uint64_t now_us, core::ControlSourc
     if (core::unexpected(state_.reset_report)) {
         fail(core::ArmingResult::UnexpectedReset);
     }
+    if ((settings_.arm_check & core::arm_checks::cal_imu) == 0U) {
+        skip(core::ArmingResult::ImuNotCalibrated);
+    } else if (!inputs_.cal_imu_valid) {
+        fail(core::ArmingResult::ImuNotCalibrated);
+    }
+    if ((settings_.arm_check & core::arm_checks::cal_mag) == 0U || !inputs_.mag_check_applicable) {
+        skip(core::ArmingResult::MagNotCalibrated);
+    } else if (!inputs_.cal_mag_valid) {
+        fail(core::ArmingResult::MagNotCalibrated);
+    }
+    if ((settings_.arm_check & core::arm_checks::cal_mot) == 0U) {
+        skip(core::ArmingResult::MotNotCalibrated);
+    } else if (!inputs_.cal_mot_valid) {
+        fail(core::ArmingResult::MotNotCalibrated);
+    }
+    if ((settings_.arm_check & core::arm_checks::cal_rc) == 0U) {
+        skip(core::ArmingResult::RcNotCalibrated);
+    } else if (!inputs_.cal_rc_valid) {
+        fail(core::ArmingResult::RcNotCalibrated);
+    }
     return checks;
 }
 

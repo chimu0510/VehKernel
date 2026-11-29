@@ -68,7 +68,7 @@ ACTUATOR_POWER_STATES = value_texts(ActuatorPower)
 RESET_CAUSES = value_texts(ResetCause)
 FAULTS = value_texts(Fault)
 # Bits of COM_ARM_CHECK.
-ARM_CHECK_BITS = {0: "ACT_POWER"}
+ARM_CHECK_BITS = {0: "ACT_POWER", 1: "CAL_IMU", 2: "CAL_MAG", 3: "CAL_MOT", 4: "CAL_RC"}
 
 
 # The bring-up cases, why a bringup_run was refused, and each output's result; vk::actuators.

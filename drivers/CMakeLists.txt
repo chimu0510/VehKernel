@@ -3,7 +3,7 @@
 # interface layer and core/, never on the platform layer. Kconfig decides
 # which drivers are built (ADR-0017).
 set(sources "")
-set(includes "")
+set(includes "${CMAKE_CURRENT_SOURCE_DIR}/cal/include")
 if(CONFIG_DRIVER_ICM20948)
   list(APPEND sources icm20948/src/icm20948.cpp)
   list(APPEND includes ${CMAKE_CURRENT_SOURCE_DIR}/icm20948/include)

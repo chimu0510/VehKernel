@@ -10,7 +10,7 @@ vk_add_library(vk_commander LAYER module STATIC
   commander/src/commander.cpp
   commander/src/commander_task.cpp)
 target_include_directories(vk_commander PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/commander/include)
-vk_target_link_libraries(vk_commander PUBLIC vk_msg_headers vk_core vk_params)
+vk_target_link_libraries(vk_commander PUBLIC vk_msg_headers vk_core vk_params vk_config)
 target_link_libraries(vk_commander PRIVATE vk_warnings vk_cxx_subset)
 vk_target_link_libraries(vk_modules INTERFACE vk_commander)
 

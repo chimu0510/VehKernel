@@ -232,7 +232,7 @@ TEST_F(CommanderTest, ASkippedPowerCheckNeitherRefusesNorDisarmsButIsReported)
     settings.arm_check = 0;
     inputs.actuator_power = false;
     step();
-    EXPECT_EQ(commander.state().skipped_checks, vk::core::arm_checks::actuator_power);
+    EXPECT_EQ(commander.state().skipped_checks, vk::core::arm_checks::all);
     EXPECT_EQ(commander.state().actuator_power, ActuatorPower::Unpowered);
     ASSERT_EQ(commander.request_mode(now, link0, Mode::Test), ModeResult::Ok);
     EXPECT_EQ(commander.request_arming(now, link0, true), ArmingResult::Ok);
@@ -699,8 +699,10 @@ TEST_F(ArmingChecksTest, NothingFailsWhenArmingWouldSucceed)
     ready();
     const ArmingChecks checks = commander.arming_checks(now);
     EXPECT_EQ(checks.failing, 0U);
-    // TEST needs no remote control; the power check runs.
-    EXPECT_EQ(checks.skipped, bit(ArmingResult::RcNotConnected) | bit(ArmingResult::SticksNotCentred));
+    // TEST needs no remote control; the power check runs and the default-off CAL_* checks are skipped.
+    EXPECT_EQ(checks.skipped, bit(ArmingResult::RcNotConnected) | bit(ArmingResult::SticksNotCentred) |
+                                  bit(ArmingResult::ImuNotCalibrated) | bit(ArmingResult::MagNotCalibrated) |
+                                  bit(ArmingResult::MotNotCalibrated) | bit(ArmingResult::RcNotCalibrated));
     expect_matches_request(ArmingResult::Ok);
 }
 
@@ -797,7 +799,8 @@ TEST_F(ArmingChecksTest, TheRemoteControlChecksApplyInManualOnly)
     ASSERT_EQ(commander.request_mode(now, remote_control, Mode::Manual), ModeResult::Ok);
     ArmingChecks checks = commander.arming_checks(now);
     EXPECT_EQ(checks.failing, bit(ArmingResult::RcNotConnected) | bit(ArmingResult::SticksNotCentred));
-    EXPECT_EQ(checks.skipped, 0U);
+    EXPECT_EQ(checks.skipped, bit(ArmingResult::ImuNotCalibrated) | bit(ArmingResult::MagNotCalibrated) |
+                                  bit(ArmingResult::MotNotCalibrated) | bit(ArmingResult::RcNotCalibrated));
     EXPECT_EQ(commander.request_arming(now, remote_control, true), checks.first_failing());
     inputs.remote_control_connected = true;
     step();

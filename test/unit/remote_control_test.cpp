@@ -177,4 +177,38 @@ TEST_F(RemoteControlTest, NothingIsAskedWhileDisconnectedAndAHoldStartsOver)
     EXPECT_EQ(run({.connected = true, .buttons = start}, RemoteControl::hold_us / 2 + cycle_us).size(), 1U);
 }
 
+TEST(RemoteControlNormalization, NormalizesAsymmetricTrimAndMapsAxes)
+{
+    Settings custom{
+        .vx_max = 1.0F,
+        .yaw_max = 2.0F,
+        .deadzone = 0.1F,
+        .axes = {{
+            {.min = -0.8F, .trim = 0.1F, .max = 0.9F, .reversed = true},   // axis 1 -> yaw
+            {.min = -1.0F, .trim = 0.0F, .max = 1.0F, .reversed = false},  // axis 2
+            {.min = -1.0F, .trim = 0.0F, .max = 1.0F, .reversed = false},  // axis 3
+            {.min = -0.5F, .trim = 0.2F, .max = 0.8F, .reversed = false},  // axis 4 -> vx
+        }},
+        .map_vx = 4,
+        .map_yaw = 1,
+    };
+    RemoteControl rc;
+    // At trim: both mapped outputs are 0.
+    const auto at_trim = rc.step(1'000'000, {.connected = true, .sticks = {0.1F, 0.0F, 0.0F, 0.2F}}, Mode::Manual,
+                                 remote_control, custom);
+    ASSERT_TRUE(at_trim.setpoint.has_value());
+    const auto at_trim_sp = at_trim.setpoint.value_or(vk::remote_control::Twist{});
+    EXPECT_EQ(at_trim_sp.vx, 0.0F);
+    EXPECT_EQ(at_trim_sp.yaw_rate, 0.0F);
+
+    // Axis 4 at max (0.8) -> +1.0 -> vx = +1.0.
+    // Axis 1 at min (-0.8) -> -1.0, reversed -> +1.0 -> yaw_rate = +2.0.
+    const auto full = rc.step(1'005'000, {.connected = true, .sticks = {-0.8F, 0.0F, 0.0F, 0.8F}}, Mode::Manual,
+                              remote_control, custom);
+    ASSERT_TRUE(full.setpoint.has_value());
+    const auto full_sp = full.setpoint.value_or(vk::remote_control::Twist{});
+    EXPECT_NEAR(full_sp.vx, 1.0F, 1e-5F);
+    EXPECT_NEAR(full_sp.yaw_rate, 2.0F, 1e-5F);
+}
+
 }  // namespace

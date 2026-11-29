@@ -1,0 +1,227 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Canonical calibration fingerprint test vectors (ADR-0030, spec 0019).
+# Shared between firmware C++ GoogleTest and vehkernel_calibrate Python pytest.
+
+[[vector]]
+name = "gyr_defaults"
+step = "CAL_GYR_FP"
+expected = 181923082
+upstream = []
+[vector.int_params]
+SENS_BOARD_ROT = 0
+[vector.float_params]
+CAL_GYR_XOFF = 0.0
+CAL_GYR_YOFF = 0.0
+CAL_GYR_ZOFF = 0.0
+
+[[vector]]
+name = "gyr_calibrated"
+step = "CAL_GYR_FP"
+expected = 1047627245
+upstream = []
+[vector.int_params]
+SENS_BOARD_ROT = 2
+[vector.float_params]
+CAL_GYR_XOFF = -0.0125
+CAL_GYR_YOFF = 0.00825
+CAL_GYR_ZOFF = -0.003125
+
+[[vector]]
+name = "gyr_tampered_board_rot"
+step = "CAL_GYR_FP"
+expected = 236547923
+differs_from = 1047627245
+upstream = []
+[vector.int_params]
+SENS_BOARD_ROT = 4
+[vector.float_params]
+CAL_GYR_XOFF = -0.0125
+CAL_GYR_YOFF = 0.00825
+CAL_GYR_ZOFF = -0.003125
+
+[[vector]]
+name = "acc_defaults"
+step = "CAL_ACC_FP"
+expected = 477240214
+upstream = []
+[vector.int_params]
+SENS_BOARD_ROT = 0
+[vector.float_params]
+CAL_ACC_XOFF = 0.0
+CAL_ACC_YOFF = 0.0
+CAL_ACC_ZOFF = 0.0
+CAL_ACC_XSCALE = 1.0
+CAL_ACC_YSCALE = 1.0
+CAL_ACC_ZSCALE = 1.0
+
+[[vector]]
+name = "acc_calibrated"
+step = "CAL_ACC_FP"
+expected = 2005665341
+upstream = []
+[vector.int_params]
+SENS_BOARD_ROT = 8
+[vector.float_params]
+CAL_ACC_XOFF = 0.125
+CAL_ACC_YOFF = -0.0625
+CAL_ACC_ZOFF = -0.3125
+CAL_ACC_XSCALE = 0.995
+CAL_ACC_YSCALE = 1.005
+CAL_ACC_ZSCALE = 1.01
+
+[[vector]]
+name = "mag_defaults"
+step = "CAL_MAG_FP"
+expected = 360923442
+upstream = []
+[vector.int_params]
+SENS_BOARD_ROT = 0
+[vector.float_params]
+CAL_MAG_XOFF = 0.0
+CAL_MAG_YOFF = 0.0
+CAL_MAG_ZOFF = 0.0
+CAL_MAG_XSCALE = 1.0
+CAL_MAG_YSCALE = 1.0
+CAL_MAG_ZSCALE = 1.0
+
+[[vector]]
+name = "mag_calibrated"
+step = "CAL_MAG_FP"
+expected = 498355302
+upstream = []
+[vector.int_params]
+SENS_BOARD_ROT = 4
+[vector.float_params]
+CAL_MAG_XOFF = 12.5
+CAL_MAG_YOFF = -8.25
+CAL_MAG_ZOFF = 3.75
+CAL_MAG_XSCALE = 1.04
+CAL_MAG_YSCALE = 0.96
+CAL_MAG_ZSCALE = 1.02
+
+[[vector]]
+name = "trim_defaults"
+step = "CAL_TRIM_FP"
+expected = 1238407749
+upstream = [477240214]
+[vector.int_params]
+[vector.float_params]
+SENS_TRIM_ROLL = 0.0
+SENS_TRIM_PITCH = 0.0
+SENS_TRIM_YAW = 0.0
+
+[[vector]]
+name = "trim_calibrated"
+step = "CAL_TRIM_FP"
+expected = 1130342660
+upstream = [2005665341]
+[vector.int_params]
+[vector.float_params]
+SENS_TRIM_ROLL = -0.5
+SENS_TRIM_PITCH = 0.3
+SENS_TRIM_YAW = 1.25
+
+[[vector]]
+name = "trim_zero_maps_to_one"
+step = "CAL_TRIM_FP"
+expected = 1
+upstream = [852036920]
+[vector.int_params]
+[vector.float_params]
+SENS_TRIM_ROLL = 0.0
+SENS_TRIM_PITCH = 0.0
+SENS_TRIM_YAW = 0.0
+
+[[vector]]
+name = "mot_defaults"
+step = "CAL_MOT_FP"
+expected = 1054839244
+upstream = [181923082, 477240214, 1238407749]
+[vector.int_params]
+FRAME_TYPE = 0
+WHL_LEFT_OUT = 1
+WHL_RIGHT_OUT = 2
+WHL_REAR_L_OUT = 3
+WHL_REAR_R_OUT = 4
+MOT1_REV = 0
+MOT2_REV = 0
+MOT3_REV = 0
+MOT4_REV = 0
+MOT1_ENC_REV = 0
+MOT2_ENC_REV = 0
+MOT3_ENC_REV = 0
+MOT4_ENC_REV = 0
+[vector.float_params]
+
+[[vector]]
+name = "mot_skid4wd_reversed"
+step = "CAL_MOT_FP"
+expected = 448329430
+upstream = [1047627245, 2005665341, 1130342660]
+[vector.int_params]
+FRAME_TYPE = 1
+WHL_LEFT_OUT = 4
+WHL_RIGHT_OUT = 2
+WHL_REAR_L_OUT = 3
+WHL_REAR_R_OUT = 1
+MOT1_REV = 1
+MOT2_REV = 0
+MOT3_REV = 1
+MOT4_REV = 0
+MOT1_ENC_REV = 0
+MOT2_ENC_REV = 1
+MOT3_ENC_REV = 1
+MOT4_ENC_REV = 0
+[vector.float_params]
+
+[[vector]]
+name = "rc_defaults"
+step = "CAL_RC_FP"
+expected = 2121865231
+upstream = []
+[vector.int_params]
+RC1_REV = 0
+RC2_REV = 0
+RC3_REV = 0
+RC4_REV = 0
+RC_MAP_VX = 2
+RC_MAP_YAW = 3
+[vector.float_params]
+RC1_MIN = -1.0
+RC1_TRIM = 0.0
+RC1_MAX = 1.0
+RC2_MIN = -1.0
+RC2_TRIM = 0.0
+RC2_MAX = 1.0
+RC3_MIN = -1.0
+RC3_TRIM = 0.0
+RC3_MAX = 1.0
+RC4_MIN = -1.0
+RC4_TRIM = 0.0
+RC4_MAX = 1.0
+
+[[vector]]
+name = "rc_calibrated"
+step = "CAL_RC_FP"
+expected = 229527991
+upstream = []
+[vector.int_params]
+RC1_REV = 1
+RC2_REV = 0
+RC3_REV = 1
+RC4_REV = 0
+RC_MAP_VX = 4
+RC_MAP_YAW = 1
+[vector.float_params]
+RC1_MIN = -0.95
+RC1_TRIM = 0.05
+RC1_MAX = 0.98
+RC2_MIN = -0.92
+RC2_TRIM = -0.02
+RC2_MAX = 0.96
+RC3_MIN = -1.0
+RC3_TRIM = 0.04
+RC3_MAX = 0.94
+RC4_MIN = -0.88
+RC4_TRIM = 0.0
+RC4_MAX = 0.9

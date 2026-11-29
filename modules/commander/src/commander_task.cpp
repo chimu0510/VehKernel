@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <vk/commander/commander_task.hpp>
 
+#include <vk/config.h>
+#include <vk/core/calibration_fingerprint.hpp>
 #include <vk/core/manual_control.hpp>
+#include <vk/core/parameters.hpp>
 #include <vk/params/params.hpp>
 
 #include <algorithm>
@@ -9,6 +12,34 @@
 #include <optional>
 
 namespace vk::commander {
+namespace {
+
+bool is_fingerprint_input(std::uint32_t hash)
+{
+    using core::param_hash;
+    constexpr std::array hashes{
+        param_hash("CAL_GYR_XOFF"),   param_hash("CAL_GYR_YOFF"),   param_hash("CAL_GYR_ZOFF"),
+        param_hash("CAL_ACC_XOFF"),   param_hash("CAL_ACC_YOFF"),   param_hash("CAL_ACC_ZOFF"),
+        param_hash("CAL_ACC_XSCALE"), param_hash("CAL_ACC_YSCALE"), param_hash("CAL_ACC_ZSCALE"),
+        param_hash("CAL_MAG_XOFF"),   param_hash("CAL_MAG_YOFF"),   param_hash("CAL_MAG_ZOFF"),
+        param_hash("CAL_MAG_XSCALE"), param_hash("CAL_MAG_YSCALE"), param_hash("CAL_MAG_ZSCALE"),
+        param_hash("SENS_BOARD_ROT"), param_hash("SENS_TRIM_ROLL"), param_hash("SENS_TRIM_PITCH"),
+        param_hash("SENS_TRIM_YAW"),  param_hash("FRAME_TYPE"),     param_hash("WHL_LEFT_OUT"),
+        param_hash("WHL_RIGHT_OUT"),  param_hash("WHL_REAR_L_OUT"), param_hash("WHL_REAR_R_OUT"),
+        param_hash("MOT1_REV"),       param_hash("MOT2_REV"),       param_hash("MOT3_REV"),
+        param_hash("MOT4_REV"),       param_hash("MOT1_ENC_REV"),   param_hash("MOT2_ENC_REV"),
+        param_hash("MOT3_ENC_REV"),   param_hash("MOT4_ENC_REV"),   param_hash("RC1_MIN"),
+        param_hash("RC1_TRIM"),       param_hash("RC1_MAX"),        param_hash("RC1_REV"),
+        param_hash("RC2_MIN"),        param_hash("RC2_TRIM"),       param_hash("RC2_MAX"),
+        param_hash("RC2_REV"),        param_hash("RC3_MIN"),        param_hash("RC3_TRIM"),
+        param_hash("RC3_MAX"),        param_hash("RC3_REV"),        param_hash("RC4_MIN"),
+        param_hash("RC4_TRIM"),       param_hash("RC4_MAX"),        param_hash("RC4_REV"),
+        param_hash("RC_MAP_VX"),      param_hash("RC_MAP_YAW"),
+    };
+    return std::ranges::find(hashes, hash) != hashes.end();
+}
+
+}  // namespace
 
 CommanderTask::CommanderTask(const Config& config, core::WorkQueue& queue)
     : WorkItem("commander", queue), config_(config)
@@ -17,6 +48,7 @@ CommanderTask::CommanderTask(const Config& config, core::WorkQueue& queue)
     msg::VehicleCommand stale{};
     while (commands_.copy(stale)) {
     }
+    recompute_fingerprints();
 }
 
 void CommanderTask::start()
@@ -42,6 +74,16 @@ void CommanderTask::run()
             mag_missing_ = est_att.mag_missing;
         }
     }
+    msg::ParameterUpdate param_update{};
+    bool recompute = false;
+    while (parameter_updates_.copy(param_update)) {
+        if (is_fingerprint_input(param_update.name_hash)) {
+            recompute = true;
+        }
+    }
+    if (recompute) {
+        recompute_fingerprints();
+    }
     msg::VehicleCommand command{};
     while (commands_.copy(command)) {
         handle(now, command);
@@ -59,12 +101,35 @@ void CommanderTask::run()
     }
     const auto rc_timeout_us = static_cast<std::uint64_t>(params::rc.timeout * 1e6F);
     const bool rc_connected = core::rc_connected(manual_input_message_, now, rc_timeout_us);
+    const std::array<core::RcAxisConfig, 4> rc_axes{{
+        {.min = params::rc.rc1_min, .trim = params::rc.rc1_trim, .max = params::rc.rc1_max,
+         .reversed = params::rc.rc1_rev != 0},
+        {.min = params::rc.rc2_min, .trim = params::rc.rc2_trim, .max = params::rc.rc2_max,
+         .reversed = params::rc.rc2_rev != 0},
+        {.min = params::rc.rc3_min, .trim = params::rc.rc3_trim, .max = params::rc.rc3_max,
+         .reversed = params::rc.rc3_rev != 0},
+        {.min = params::rc.rc4_min, .trim = params::rc.rc4_trim, .max = params::rc.rc4_max,
+         .reversed = params::rc.rc4_rev != 0},
+    }};
+    const std::array<float, 4> normalized_sticks = core::normalize_sticks(manual_input_message_.sticks, rc_axes);
     // The setpoint level accepted last decides whether the targets are idle.
     const auto unset = [](float target) { return std::isnan(target) || target == 0.0F; };
     const bool body = last_body_setpoint_.timestamp > last_setpoint_.timestamp;
     const bool idle = body ? unset(last_body_setpoint_.vx) && unset(last_body_setpoint_.vy) &&
                                  unset(last_body_setpoint_.yaw_rate)
                            : std::ranges::all_of(last_setpoint_.wheel_speed, unset);
+    const auto& cal = params::cal;
+    const bool cal_imu_valid = (cal.gyr_fp != 0 && cal.gyr_fp == recomputed_gyr_fp_) &&
+                               (cal.acc_fp != 0 && cal.acc_fp == recomputed_acc_fp_) &&
+                               (cal.trim_fp != 0 && cal.trim_fp == recomputed_trim_fp_);
+    const bool cal_mag_valid = (cal.mag_fp != 0 && cal.mag_fp == recomputed_mag_fp_);
+#if defined(CONFIG_ESTIMATOR_EKF)
+    const bool mag_check_applicable = (params::ekf.mag_type != 1);  // EKF_MAG_TYPE != OFF
+#else
+    const bool mag_check_applicable = false;
+#endif
+    const bool cal_mot_valid = (cal.mot_fp != 0 && cal.mot_fp == recomputed_mot_fp_);
+    const bool cal_rc_valid = (cal.rc_fp != 0 && cal.rc_fp == recomputed_rc_fp_);
     const Inputs inputs{
         .board_verified = config_.revision_ok && imu_answered_,
         .actuator_power = config_.actuator_power == nullptr ? std::nullopt
@@ -75,7 +140,12 @@ void CommanderTask::run()
         .bringup_available = config_.bringup,
         .local_menu_open = local_menu_open_,
         .remote_control_connected = rc_connected,
-        .sticks_centred = rc_connected && core::sticks_centred(manual_input_message_.sticks, params::man.deadzone),
+        .sticks_centred = rc_connected && core::sticks_centred(normalized_sticks, params::man.deadzone),
+        .cal_imu_valid = cal_imu_valid,
+        .cal_mag_valid = cal_mag_valid,
+        .mag_check_applicable = mag_check_applicable,
+        .cal_mot_valid = cal_mot_valid,
+        .cal_rc_valid = cal_rc_valid,
         .last_setpoint_us = std::max(last_setpoint_.timestamp, last_body_setpoint_.timestamp),
         .output_watchdog_trips = config_.output_watchdog_trips == nullptr ? 0 : config_.output_watchdog_trips(),
         .reset_report = config_.reset_report,
@@ -90,6 +160,120 @@ void CommanderTask::run()
     if (reboot_ && now >= reboot_->at_us && !state.armed) {
         config_.reset(reboot_->target);  // Does not return.
     }
+}
+
+void CommanderTask::recompute_fingerprints()
+{
+    using core::FingerprintParam;
+    const auto& cal = params::cal;
+    const auto& sens = params::sens;
+    const auto& rc = params::rc;
+
+    recomputed_gyr_fp_ = core::compute_fingerprint(std::array{
+        FingerprintParam::from_float("CAL_GYR_XOFF", cal.gyr_xoff),
+        FingerprintParam::from_float("CAL_GYR_YOFF", cal.gyr_yoff),
+        FingerprintParam::from_float("CAL_GYR_ZOFF", cal.gyr_zoff),
+        FingerprintParam::from_int("SENS_BOARD_ROT", sens.board_rot),
+    });
+
+    recomputed_acc_fp_ = core::compute_fingerprint(std::array{
+        FingerprintParam::from_float("CAL_ACC_XOFF", cal.acc_xoff),
+        FingerprintParam::from_float("CAL_ACC_YOFF", cal.acc_yoff),
+        FingerprintParam::from_float("CAL_ACC_ZOFF", cal.acc_zoff),
+        FingerprintParam::from_float("CAL_ACC_XSCALE", cal.acc_xscale),
+        FingerprintParam::from_float("CAL_ACC_YSCALE", cal.acc_yscale),
+        FingerprintParam::from_float("CAL_ACC_ZSCALE", cal.acc_zscale),
+        FingerprintParam::from_int("SENS_BOARD_ROT", sens.board_rot),
+    });
+
+    recomputed_mag_fp_ = core::compute_fingerprint(std::array{
+        FingerprintParam::from_float("CAL_MAG_XOFF", cal.mag_xoff),
+        FingerprintParam::from_float("CAL_MAG_YOFF", cal.mag_yoff),
+        FingerprintParam::from_float("CAL_MAG_ZOFF", cal.mag_zoff),
+        FingerprintParam::from_float("CAL_MAG_XSCALE", cal.mag_xscale),
+        FingerprintParam::from_float("CAL_MAG_YSCALE", cal.mag_yscale),
+        FingerprintParam::from_float("CAL_MAG_ZSCALE", cal.mag_zscale),
+        FingerprintParam::from_int("SENS_BOARD_ROT", sens.board_rot),
+    });
+
+    const std::array trim_upstream{recomputed_acc_fp_};
+    recomputed_trim_fp_ = core::compute_fingerprint(
+        std::array{
+            FingerprintParam::from_float("SENS_TRIM_ROLL", sens.trim_roll),
+            FingerprintParam::from_float("SENS_TRIM_PITCH", sens.trim_pitch),
+            FingerprintParam::from_float("SENS_TRIM_YAW", sens.trim_yaw),
+        },
+        trim_upstream);
+
+#if defined(CONFIG_VEHICLE_MODEL_WHEELED)
+    const std::int32_t whl_left = params::whl.left_out;
+    const std::int32_t whl_right = params::whl.right_out;
+    const std::int32_t whl_rear_l = params::whl.rear_l_out;
+    const std::int32_t whl_rear_r = params::whl.rear_r_out;
+#else
+    const std::int32_t whl_left = 0;
+    const std::int32_t whl_right = 0;
+    const std::int32_t whl_rear_l = 0;
+    const std::int32_t whl_rear_r = 0;
+#endif
+#if defined(CONFIG_ACTUATOR_CONTROL)
+    const std::int32_t mot1_rev = params::mot.mot1_rev;
+    const std::int32_t mot2_rev = params::mot.mot2_rev;
+    const std::int32_t mot3_rev = params::mot.mot3_rev;
+    const std::int32_t mot4_rev = params::mot.mot4_rev;
+    const std::int32_t mot1_enc_rev = params::mot.mot1_enc_rev;
+    const std::int32_t mot2_enc_rev = params::mot.mot2_enc_rev;
+    const std::int32_t mot3_enc_rev = params::mot.mot3_enc_rev;
+    const std::int32_t mot4_enc_rev = params::mot.mot4_enc_rev;
+#else
+    const std::int32_t mot1_rev = 0;
+    const std::int32_t mot2_rev = 0;
+    const std::int32_t mot3_rev = 0;
+    const std::int32_t mot4_rev = 0;
+    const std::int32_t mot1_enc_rev = 0;
+    const std::int32_t mot2_enc_rev = 0;
+    const std::int32_t mot3_enc_rev = 0;
+    const std::int32_t mot4_enc_rev = 0;
+#endif
+    const std::array mot_upstream{recomputed_gyr_fp_, recomputed_acc_fp_, recomputed_trim_fp_};
+    recomputed_mot_fp_ = core::compute_fingerprint(
+        std::array{
+            FingerprintParam::from_int("FRAME_TYPE", params::frame.type),
+            FingerprintParam::from_int("WHL_LEFT_OUT", whl_left),
+            FingerprintParam::from_int("WHL_RIGHT_OUT", whl_right),
+            FingerprintParam::from_int("WHL_REAR_L_OUT", whl_rear_l),
+            FingerprintParam::from_int("WHL_REAR_R_OUT", whl_rear_r),
+            FingerprintParam::from_int("MOT1_REV", mot1_rev),
+            FingerprintParam::from_int("MOT2_REV", mot2_rev),
+            FingerprintParam::from_int("MOT3_REV", mot3_rev),
+            FingerprintParam::from_int("MOT4_REV", mot4_rev),
+            FingerprintParam::from_int("MOT1_ENC_REV", mot1_enc_rev),
+            FingerprintParam::from_int("MOT2_ENC_REV", mot2_enc_rev),
+            FingerprintParam::from_int("MOT3_ENC_REV", mot3_enc_rev),
+            FingerprintParam::from_int("MOT4_ENC_REV", mot4_enc_rev),
+        },
+        mot_upstream);
+
+    recomputed_rc_fp_ = core::compute_fingerprint(std::array{
+        FingerprintParam::from_float("RC1_MIN", rc.rc1_min),
+        FingerprintParam::from_float("RC1_TRIM", rc.rc1_trim),
+        FingerprintParam::from_float("RC1_MAX", rc.rc1_max),
+        FingerprintParam::from_int("RC1_REV", rc.rc1_rev),
+        FingerprintParam::from_float("RC2_MIN", rc.rc2_min),
+        FingerprintParam::from_float("RC2_TRIM", rc.rc2_trim),
+        FingerprintParam::from_float("RC2_MAX", rc.rc2_max),
+        FingerprintParam::from_int("RC2_REV", rc.rc2_rev),
+        FingerprintParam::from_float("RC3_MIN", rc.rc3_min),
+        FingerprintParam::from_float("RC3_TRIM", rc.rc3_trim),
+        FingerprintParam::from_float("RC3_MAX", rc.rc3_max),
+        FingerprintParam::from_int("RC3_REV", rc.rc3_rev),
+        FingerprintParam::from_float("RC4_MIN", rc.rc4_min),
+        FingerprintParam::from_float("RC4_TRIM", rc.rc4_trim),
+        FingerprintParam::from_float("RC4_MAX", rc.rc4_max),
+        FingerprintParam::from_int("RC4_REV", rc.rc4_rev),
+        FingerprintParam::from_int("RC_MAP_VX", rc.map_vx),
+        FingerprintParam::from_int("RC_MAP_YAW", rc.map_yaw),
+    });
 }
 
 // Setpoint arbitration (ADR-0005): setpoints from another source or at a level

@@ -76,9 +76,9 @@ ArmingChecksPageInputs arming_inputs(std::size_t scroll)
 
 TEST(ArmingChecksPage, EveryCheckButOkHasALine)
 {
-    EXPECT_EQ(arming_checks_line_count, 13U);
+    EXPECT_EQ(arming_checks_line_count, 17U);
     EXPECT_EQ(arming_checks_lines_fit, 6U);
-    EXPECT_EQ(arming_checks_max_scroll(), 7U);
+    EXPECT_EQ(arming_checks_max_scroll(), 11U);
 }
 
 TEST(ArmingChecksPage, AClickScrollsAPageAtATimeThenMovesOn)
@@ -106,7 +106,7 @@ TEST(ArmingChecksPage, ScrolledOnePage)
 
 TEST(ArmingChecksPage, ScrolledToTheEnd)
 {
-    EXPECT_TRUE(renders(arming_inputs(7), draw_arming_checks_page, "arming_checks_end"));
+    EXPECT_TRUE(renders(arming_inputs(arming_checks_max_scroll()), draw_arming_checks_page, "arming_checks_end"));
 }
 
 TEST(ArmingChecksPage, ScrollPastTheEndIsTheEnd)
@@ -116,7 +116,7 @@ TEST(ArmingChecksPage, ScrollPastTheEndIsTheEnd)
     Canvas past_canvas(past);
     Canvas end_canvas(end);
     draw_arming_checks_page(past_canvas, arming_inputs(99));
-    draw_arming_checks_page(end_canvas, arming_inputs(7));
+    draw_arming_checks_page(end_canvas, arming_inputs(arming_checks_max_scroll()));
     EXPECT_EQ(vk::test::pbm_of(past), vk::test::pbm_of(end));
 }
 

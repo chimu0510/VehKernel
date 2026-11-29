@@ -32,3 +32,30 @@ description = "Board orientation: how the board sits in the vehicle, applied aft
 reboot_required = true
 menu = true
 menu_group = "BOARD"
+
+[[param]]
+name = "SENS_TRIM_ROLL"
+type = "FLOAT"
+default = 0.0
+min = -10.0
+max = 10.0
+unit = "deg"
+description = "Fine board-to-body roll trim rotation, applied after calibration."
+
+[[param]]
+name = "SENS_TRIM_PITCH"
+type = "FLOAT"
+default = 0.0
+min = -10.0
+max = 10.0
+unit = "deg"
+description = "Fine board-to-body pitch trim rotation, applied after calibration."
+
+[[param]]
+name = "SENS_TRIM_YAW"
+type = "FLOAT"
+default = 0.0
+min = -10.0
+max = 10.0
+unit = "deg"
+description = "Fine board-to-body yaw trim rotation, applied after calibration."

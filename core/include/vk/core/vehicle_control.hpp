@@ -34,10 +34,14 @@ using RestartEstimatorsResult = msg::RestartEstimatorsResult;  // why a restart_
 using ControlSource = std::uint8_t;
 inline constexpr ControlSource no_source = 0xFF;
 
-// Bits of COM_ARM_CHECK: checks of hardware state that can be skipped.
+// Bits of COM_ARM_CHECK: checks that can be skipped.
 namespace arm_checks {
 inline constexpr std::uint32_t actuator_power = 1U << 0U;
-inline constexpr std::uint32_t all = actuator_power;
+inline constexpr std::uint32_t cal_imu = 1U << 1U;
+inline constexpr std::uint32_t cal_mag = 1U << 2U;
+inline constexpr std::uint32_t cal_mot = 1U << 3U;
+inline constexpr std::uint32_t cal_rc = 1U << 4U;
+inline constexpr std::uint32_t all = actuator_power | cal_imu | cal_mag | cal_mot | cal_rc;
 }  // namespace arm_checks
 
 // The remote control's source: Links are numbered from 0 below it.
