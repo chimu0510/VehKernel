@@ -55,15 +55,22 @@ def companion_calibration_dir() -> Path:
 
 
 def _default_bringup_root() -> Path | None:
-    """Finds bridge/vehkernel_bringup/ when running from a source checkout."""
+    """Finds vehkernel_bringup data root in either a source checkout or a colcon install."""
     here = Path(__file__).resolve()
     for parent in here.parents:
-        candidate = parent / "vehkernel_bringup"
+        for candidate in (
+            parent / "vehkernel_bringup",
+            parent / "bridge" / "vehkernel_bringup",
+            parent / "share" / "vehkernel_bringup",
+        ):
+            if (candidate / "sensors").is_dir() and (candidate / "localization").is_dir():
+                return candidate
+    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(os.pathsep):
+        if not prefix:
+            continue
+        candidate = Path(prefix) / "share" / "vehkernel_bringup"
         if (candidate / "sensors").is_dir() and (candidate / "localization").is_dir():
             return candidate
-        candidate2 = parent / "bridge" / "vehkernel_bringup"
-        if (candidate2 / "sensors").is_dir() and (candidate2 / "localization").is_dir():
-            return candidate2
     return None
 
 

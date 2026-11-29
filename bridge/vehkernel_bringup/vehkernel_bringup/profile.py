@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 import re
 import tomllib
 import xml.etree.ElementTree as ET
@@ -952,6 +953,25 @@ def user_vehicles_dir() -> Path:
     return Path.home() / ".config" / "vehkernel" / "vehicles"
 
 
+def _default_shipped_vehicles_dir() -> Path:
+    """Return shipped vehicles/ dir in either a source checkout or a colcon install."""
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        direct = parent / "vehicles"
+        if direct.is_dir():
+            return direct
+        installed = parent / "share" / "vehkernel_bringup" / "vehicles"
+        if installed.is_dir():
+            return installed
+    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(os.pathsep):
+        if not prefix:
+            continue
+        installed = Path(prefix) / "share" / "vehkernel_bringup" / "vehicles"
+        if installed.is_dir():
+            return installed
+    return here.parent.parent / "vehicles"
+
+
 def resolve_vehicle_profile_path(
     vehicle: str,
     *,
@@ -972,7 +992,5 @@ def resolve_vehicle_profile_path(
     if user_candidate.is_file():
         return user_candidate
 
-    resolved_shipped_dir = (
-        shipped_dir if shipped_dir is not None else Path(__file__).resolve().parent.parent / "vehicles"
-    )
+    resolved_shipped_dir = shipped_dir if shipped_dir is not None else _default_shipped_vehicles_dir()
     return resolved_shipped_dir / f"{vehicle}.toml"
