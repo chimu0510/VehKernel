@@ -225,6 +225,20 @@ Every output is stamped with the MCU's sample time on the companion computer's c
 | `cmd_vel_timeout` | `0.25` | Seconds without `/cmd_vel` before the Bridge sends zero setpoints; it must stay well below `COM_SP_TIMEOUT`, and the Bridge warns when it does not |
 | `service_timeout` | `2.0` | Seconds a service waits for the MCU's answer |
 | `link_instance` | `-1` | This Link's number as the MCU names the source in control; `-1` learns it ([Silence and a lost Link](#silence-and-a-lost-link)) |
+| `param_metadata_path` | `""` | Path to `params.json` metadata; empty uses the package's installed `params.json`, `"none"` disables metadata |
+
+## MCU parameters
+
+On each Link handshake, the Bridge lists every parameter from the MCU ([ADR-0012](../adr/0012-parameter-system.md)) and declares it as a ROS2 parameter on the Bridge node (`INTEGER` for `INT32`, `DOUBLE` for `FLOAT`). When `params.json` metadata is present, each parameter descriptor carries its description, range (`min` and `max`), unit, enum/bitmask notes, and `locked_when_armed` / `reboot_required` notes; if the metadata is missing or its `set_hash` differs from the MCU's, the Bridge warns and falls back to the MCU-reported type and name.
+
+```bash
+ros2 param list /bridge
+ros2 param describe /bridge COM_SP_TIMEOUT
+ros2 param get /bridge COM_SP_TIMEOUT
+ros2 param set /bridge COM_SP_TIMEOUT 1.0
+```
+
+Setting an MCU parameter over ROS2 forwards the request to the MCU parameter service and returns the MCU's acceptance or rejection reason (for example out of range, locked while armed, or timeout). When a parameter changes on the MCU side (from `vklink`, the local menu, or another host), `parameter_update` triggers a re-read so the Bridge's ROS2 parameter stays in sync without echoing a set back to the MCU.
 
 ## Frames
 
@@ -241,7 +255,7 @@ The messages follow REP 103 and REP 105: east-north-up for the world, x forward,
 
 ## Testing
 
-`colcon test --base-paths src/VehKernel/bridge --packages-select vehkernel_bridge` runs the unit tests and the L5 test `test_sitl_bridge.py`, a `launch_testing` test that starts SITL and the Bridge on UDP, and checks what this guide describes: the four outputs arrive, `COMPANION` and arming succeed, `/cmd_vel` moves `/odom` forward, a silence longer than `COM_DISARM_IDLE` keeps the vehicle armed and stopped, and killing the Bridge disarms SITL, which a second Bridge reads. SITL's UDP Link takes one peer, so the test drives everything through the first Bridge. It needs a SITL executable from the `sitl` preset, named by `VK_SITL_EXECUTABLE`; without it the test is skipped and the rest passes:
+`colcon test --base-paths src/VehKernel/bridge --packages-select vehkernel_bridge` runs the unit tests and the L5 tests `test_sitl_bridge.py` and `test_sitl_params.py`, `launch_testing` tests that start SITL and the Bridge on UDP. `test_sitl_bridge.py` checks what this guide describes: the four outputs arrive, `COMPANION` and arming succeed, `/cmd_vel` moves `/odom` forward, a silence longer than `COM_DISARM_IDLE` keeps the vehicle armed and stopped, and killing the Bridge disarms SITL, which a second Bridge reads. `test_sitl_params.py` verifies MCU parameter listing, metadata descriptors, valid sets persisting across Bridge restarts, and out-of-range rejection reasons. SITL's UDP Link takes one peer, so the test drives everything through the first Bridge. It needs a SITL executable from the `sitl` preset, named by `VK_SITL_EXECUTABLE`; without it the test is skipped and the rest passes:
 
 ```bash
 VK_SITL_EXECUTABLE=/path/to/build/sitl/app/vehkernel-sitl colcon test --base-paths src/VehKernel/bridge --packages-select vehkernel_bridge

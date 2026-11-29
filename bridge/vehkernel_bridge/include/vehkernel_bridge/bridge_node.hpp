@@ -8,6 +8,8 @@
 #include <vehkernel_bridge/float_param_reader.hpp>
 #include <vehkernel_bridge/imu_noise.hpp>
 #include <vehkernel_bridge/outputs.hpp>
+#include <vehkernel_bridge/param_client.hpp>
+#include <vehkernel_bridge/param_metadata.hpp>
 #include <vehkernel_bridge/request_tracker.hpp>
 #include <vehkernel_bridge/session.hpp>
 #include <vehkernel_bridge/setpoint_scheduler.hpp>
@@ -29,12 +31,16 @@
 #include <vk/msg/body_velocity_setpoint.hpp>
 #include <vk/msg/firmware_info.hpp>
 #include <vk/msg/imu_sample.hpp>
+#include <vk/msg/parameter_update.hpp>
 #include <vk/msg/vehicle_attitude.hpp>
 #include <vk/msg/vehicle_local_odometry.hpp>
 #include <vk/msg/vehicle_status.hpp>
 
 #include <memory>
 #include <optional>
+#include <string>
+#include <unordered_set>
+#include <vector>
 
 namespace vk::bridge {
 
@@ -71,11 +77,22 @@ private:
     void handle_set_mode(const std::shared_ptr<rclcpp::Service<vehkernel_msgs::srv::SetMode>>& service,
                          const std::shared_ptr<rmw_request_id_t>& header,
                          const std::shared_ptr<vehkernel_msgs::srv::SetMode::Request>& request);
+    rcl_interfaces::msg::SetParametersResult on_set_parameters(const std::vector<rclcpp::Parameter>& parameters);
+    void queue_ros_param_update(const ParamEntry& entry);
+    void apply_pending_ros_param_updates();
 
     SteadyClock clock_;
     std::unique_ptr<Transport> transport_;
     std::unique_ptr<Session> session_;
     std::unique_ptr<ImuNoiseReader> imu_noise_;
+    std::optional<ParamMetadataSet> param_metadata_;
+    std::unique_ptr<ParamClient> param_client_;
+    std::unordered_set<std::string> declared_mcu_params_;
+    std::vector<ParamEntry> pending_ros_param_updates_;
+    bool in_set_callback_ = false;
+    bool suppress_mcu_forward_ = false;
+    std::uint64_t service_timeout_us_ = 2'000'000;
+    rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_callback_handle_;
     FrameNames names_;
     std::string imu_frame_;
     bool publish_tf_ = true;

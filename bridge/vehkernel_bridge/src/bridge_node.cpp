@@ -3,18 +3,25 @@
 #include <vehkernel_bridge/bridge_node.hpp>
 
 #include <vehkernel_bridge/cmd_vel.hpp>
+#include <vehkernel_bridge/param_descriptor.hpp>
 #include <vehkernel_bridge/serial_transport.hpp>
 #include <vehkernel_bridge/udp_transport.hpp>
 
+#include <ament_index_cpp/get_package_share_directory.hpp>
+
 #include <vk/msg/enums.hpp>
-#include <vk/msg/vehicle_attitude.hpp>
 #include <vk/msg/firmware_info.hpp>
+#include <vk/msg/vehicle_attitude.hpp>
 #include <vk/msg/vehicle_status.hpp>
 
+#include <bit>
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace vk::bridge {
@@ -62,6 +69,7 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
     const auto cmd_vel_timeout_s = declare_parameter<double>("cmd_vel_timeout", 0.25);
     const auto cmd_vel_stamped = declare_parameter<bool>("cmd_vel_stamped", true);
     const auto service_timeout_s = declare_parameter<double>("service_timeout", 2.0);
+    const auto metadata_path_param = declare_parameter<std::string>("param_metadata_path", "");
     // This Link's instance as the MCU numbers the source in control; -1 to learn it from the
     // first status after the MCU accepted this Bridge's request for COMPANION.
     const auto link_instance = declare_parameter<std::int64_t>("link_instance", -1);
@@ -71,6 +79,43 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
     if (link_instance < -1 || link_instance > 254) {
         throw std::invalid_argument("link_instance must be -1 or a Link instance from 0 to 254");
     }
+    if (metadata_path_param != "none") {
+        std::string resolved_path = metadata_path_param;
+        if (resolved_path.empty()) {
+            try {
+                resolved_path = ament_index_cpp::get_package_share_directory("vehkernel_bridge") + "/params.json";
+            } catch (const std::exception& err) {
+                RCLCPP_WARN(get_logger(), "cannot locate vehkernel_bridge share directory (%s); "
+                                          "falling back to MCU-reported parameter types and names",
+                            err.what());
+            }
+        }
+        if (!resolved_path.empty()) {
+            std::string meta_error;
+            param_metadata_ = load_param_metadata(resolved_path, meta_error);
+            if (param_metadata_.has_value()) {
+                RCLCPP_INFO(get_logger(), "loaded parameter metadata from %s (%zu parameters, set hash %016llX)",
+                            resolved_path.c_str(), param_metadata_->by_name.size(),
+                            static_cast<unsigned long long>(param_metadata_->set_hash));
+            } else {
+                RCLCPP_WARN(get_logger(),
+                            "parameter metadata unavailable (%s); falling back to MCU-reported types and names",
+                            meta_error.c_str());
+            }
+        }
+    }
+    param_client_ = std::make_unique<ParamClient>(send);
+    param_client_->events.on_list_complete = [this](const std::vector<ParamEntry>& entries) {
+        RCLCPP_INFO(get_logger(), "listed %zu MCU parameters", entries.size());
+        for (const ParamEntry& entry : entries) {
+            queue_ros_param_update(entry);
+        }
+        apply_pending_ros_param_updates();
+    };
+    param_client_->events.on_param_updated = [this](const ParamEntry& entry) {
+        queue_ros_param_update(entry);
+        apply_pending_ros_param_updates();
+    };
     SchedulerConfig scheduler_config;
     scheduler_config.cmd_vel_timeout_us = static_cast<std::uint64_t>(cmd_vel_timeout_s * 1e6);
     cmd_vel_timeout_us_ = scheduler_config.cmd_vel_timeout_us;
@@ -80,7 +125,8 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
     scheduler_ = std::make_unique<SetpointScheduler>(
         scheduler_config, link_instance < 0 ? std::nullopt : std::optional<std::uint8_t>(static_cast<std::uint8_t>(link_instance)));
     TrackerConfig tracker_config;
-    tracker_config.timeout_us = static_cast<std::uint64_t>(service_timeout_s * 1e6);
+    service_timeout_us_ = static_cast<std::uint64_t>(service_timeout_s * 1e6);
+    tracker_config.timeout_us = service_timeout_us_;
     tracker_ = std::make_unique<RequestTracker>(send, tracker_config);
 
     // /imu/data is sensor data; the rest keep the default: reliable, keeping the last 10 (spec 0015).
@@ -107,6 +153,13 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
         [this](std::uint8_t /*instance*/, const vk::msg::VehicleStatus& status) { on_status(status); });
     session_->subscribe<vk::msg::FirmwareInfo>(
         [this](std::uint8_t /*instance*/, const vk::msg::FirmwareInfo& info) { on_firmware_info(info); });
+    session_->subscribe<vk::msg::ParameterUpdate>(
+        [this](std::uint8_t /*instance*/, const vk::msg::ParameterUpdate& update) {
+            param_client_->on_parameter_update(update.name_hash, clock_.now_us());
+        });
+
+    param_callback_handle_ = add_on_set_parameters_callback(
+        [this](const std::vector<rclcpp::Parameter>& parameters) { return on_set_parameters(parameters); });
 
     // /cmd_vel is sent on as it arrives. Nav2 on Jazzy publishes TwistStamped; teleop_twist_keyboard
     // and older nodes publish Twist.
@@ -144,6 +197,8 @@ BridgeNode::BridgeNode(const rclcpp::NodeOptions& options) : rclcpp::Node("bridg
         const std::uint64_t now_us = clock_.now_us();
         imu_noise_->poll(now_us);
         sp_timeout_reader_->poll(now_us);
+        param_client_->poll(now_us);
+        apply_pending_ros_param_updates();
         check_cmd_vel_timeout();
         tracker_->poll(now_us);
         send_zero_setpoint_if_due(now_us);
@@ -160,6 +215,14 @@ void BridgeNode::on_connected(const ConnectionInfo& info)
     scheduler_->reset();
     imu_noise_->restart(clock_.now_us());
     sp_timeout_reader_->restart(clock_.now_us());
+    if (param_metadata_.has_value() && info.param_set_hash != 0 &&
+        param_metadata_->set_hash != info.param_set_hash) {
+        RCLCPP_WARN(get_logger(),
+                    "parameter set hash differs (MCU %016llX, Bridge metadata %016llX); continuing by name",
+                    static_cast<unsigned long long>(info.param_set_hash),
+                    static_cast<unsigned long long>(param_metadata_->set_hash));
+    }
+    param_client_->restart(info.param_count, clock_.now_us());
     sp_timeout_checked_ = false;
     logged_source_.reset();
     logged_firmware_.reset();
@@ -186,6 +249,7 @@ void BridgeNode::on_disconnected(const Disconnect& disconnect)
 {
     scheduler_->reset();
     tracker_->fail_all();
+    param_client_->fail_all();
     if (disconnect.reason == DisconnectReason::RequiredTopicMismatch) {
         RCLCPP_ERROR(get_logger(), "connection refused: %s", disconnect.detail.c_str());
     } else {
@@ -196,10 +260,13 @@ void BridgeNode::on_disconnected(const Disconnect& disconnect)
 
 void BridgeNode::on_frame(const vk::link::Frame& frame)
 {
-    if (!tracker_->on_frame(frame)) {
-        if (!imu_noise_->on_frame(frame, clock_.now_us())) {
-            sp_timeout_reader_->on_frame(frame, clock_.now_us());
-        }
+    if (tracker_->on_frame(frame)) {
+        return;
+    }
+    const std::uint64_t now_us = clock_.now_us();
+    param_client_->on_frame(frame, now_us);
+    if (!imu_noise_->on_frame(frame, now_us)) {
+        sp_timeout_reader_->on_frame(frame, now_us);
     }
 }
 
@@ -382,6 +449,132 @@ void BridgeNode::log_link_statistics()
     const SessionStats stats = session_->stats();
     RCLCPP_DEBUG(get_logger(), "link: %u frames, %u lost, %u CRC errors, %u malformed", stats.frames, stats.lost,
                  stats.crc_errors, stats.malformed);
+}
+
+void BridgeNode::queue_ros_param_update(const ParamEntry& entry)
+{
+    for (ParamEntry& existing : pending_ros_param_updates_) {
+        if (existing.name == entry.name) {
+            existing = entry;
+            return;
+        }
+    }
+    pending_ros_param_updates_.push_back(entry);
+}
+
+void BridgeNode::apply_pending_ros_param_updates()
+{
+    if (in_set_callback_ || pending_ros_param_updates_.empty()) {
+        return;
+    }
+    std::vector<ParamEntry> updates;
+    updates.swap(pending_ros_param_updates_);
+
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f) : flag(f) { flag = true; }
+        ~Guard() { flag = false; }
+    };
+
+    for (const ParamEntry& entry : updates) {
+        if (!declared_mcu_params_.contains(entry.name)) {
+            const ParamMeta* meta = param_metadata_.has_value() ? param_metadata_->find(entry.name) : nullptr;
+            try {
+                declare_parameter(entry.name, make_ros_param_value(entry), make_ros_param_descriptor(entry, meta));
+                declared_mcu_params_.insert(entry.name);
+            } catch (const std::exception& err) {
+                RCLCPP_WARN(get_logger(), "failed to declare parameter %s: %s", entry.name.c_str(), err.what());
+            }
+        } else {
+            const Guard guard(suppress_mcu_forward_);
+            const rcl_interfaces::msg::SetParametersResult res =
+                set_parameter(rclcpp::Parameter(entry.name, make_ros_param_value(entry)));
+            if (!res.successful) {
+                RCLCPP_WARN(get_logger(), "failed to sync parameter %s from MCU: %s", entry.name.c_str(),
+                            res.reason.c_str());
+            }
+        }
+    }
+}
+
+rcl_interfaces::msg::SetParametersResult BridgeNode::on_set_parameters(
+    const std::vector<rclcpp::Parameter>& parameters)
+{
+    rcl_interfaces::msg::SetParametersResult ok;
+    ok.successful = true;
+    if (suppress_mcu_forward_) {
+        return ok;
+    }
+
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f) : flag(f) { flag = true; }
+        ~Guard() { flag = false; }
+    };
+    const Guard guard(in_set_callback_);
+
+    auto fail = [](const std::string& reason) {
+        rcl_interfaces::msg::SetParametersResult res;
+        res.successful = false;
+        res.reason = reason;
+        return res;
+    };
+
+    for (const rclcpp::Parameter& param : parameters) {
+        const ParamEntry* entry = param_client_->find(param.get_name());
+        if (entry == nullptr) {
+            continue;
+        }
+        if (!session_->connected()) {
+            return fail(param.get_name() + ": not connected to MCU");
+        }
+
+        std::uint32_t bits = 0;
+        if (entry->type == ParamType::Int32) {
+            if (param.get_type() != rclcpp::ParameterType::PARAMETER_INTEGER) {
+                return fail(param.get_name() + ": wrong parameter type (expected integer)");
+            }
+            const std::int64_t val = param.as_int();
+            if (val < std::numeric_limits<std::int32_t>::min() ||
+                val > std::numeric_limits<std::int32_t>::max()) {
+                return fail(param.get_name() + ": out of range for 32-bit integer");
+            }
+            bits = std::bit_cast<std::uint32_t>(static_cast<std::int32_t>(val));
+        } else {
+            if (param.get_type() != rclcpp::ParameterType::PARAMETER_DOUBLE) {
+                return fail(param.get_name() + ": wrong parameter type (expected double)");
+            }
+            const double val = param.as_double();
+            if (!std::isfinite(val)) {
+                return fail(param.get_name() + ": value is not finite");
+            }
+            bits = std::bit_cast<std::uint32_t>(static_cast<float>(val));
+        }
+
+        const std::optional<ParamSetResult> immediate =
+            param_client_->start_set(param.get_name(), entry->type, bits, clock_.now_us(), service_timeout_us_);
+        if (immediate.has_value()) {
+            if (!immediate->accepted()) {
+                return fail(param.get_name() + ": " + immediate->reason);
+            }
+            continue;
+        }
+
+        std::optional<ParamSetResult> result;
+        while (!(result = param_client_->take_set_result()).has_value()) {
+            session_->poll();
+            param_client_->poll(clock_.now_us());
+            if ((result = param_client_->take_set_result()).has_value()) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (!result->accepted()) {
+            return fail(param.get_name() + ": " + result->reason);
+        }
+    }
+
+    return ok;
 }
 
 }  // namespace vk::bridge

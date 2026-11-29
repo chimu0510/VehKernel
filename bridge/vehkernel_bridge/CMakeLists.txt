@@ -10,6 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(vehkernel_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -63,6 +64,34 @@ add_custom_command(
   VERBATIM)
 add_custom_target(vehkernel_bridge_schema DEPENDS ${generated_headers})
 
+# Parameter metadata (ADR-0012, spec 0019), generated from all params.toml definitions.
+set(params_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/params)
+set(params_generator ${VK_ROOT}/tools/generators/generate_params.py)
+file(GLOB_RECURSE param_definitions RELATIVE ${VK_ROOT} CONFIGURE_DEPENDS
+  ${VK_ROOT}/core/params.toml
+  ${VK_ROOT}/drivers/params.toml
+  ${VK_ROOT}/modules/params.toml
+  ${VK_ROOT}/platform/params.toml)
+list(SORT param_definitions)
+file(GLOB param_generator_sources CONFIGURE_DEPENDS
+  ${VK_ROOT}/tools/generators/vkparams/*.py
+  ${VK_ROOT}/tools/generators/vkschema/schema.py
+  ${VK_ROOT}/tools/generators/vkboard/diagnostics.py)
+set(param_definition_paths)
+foreach(file IN LISTS param_definitions)
+  list(APPEND param_definition_paths ${VK_ROOT}/${file})
+endforeach()
+set(generated_params_json ${params_dir}/params.json)
+add_custom_command(
+  OUTPUT ${generated_params_json}
+  COMMAND ${Python3_EXECUTABLE} -I ${params_generator} ${param_definitions} --output-dir ${params_dir}
+  COMMAND ${CMAKE_COMMAND} -E touch ${generated_params_json}
+  WORKING_DIRECTORY ${VK_ROOT}
+  DEPENDS ${param_definition_paths} ${params_generator} ${param_generator_sources}
+  COMMENT "Generating parameter metadata (params.json)"
+  VERBATIM)
+add_custom_target(vehkernel_bridge_params DEPENDS ${generated_params_json})
+
 # The Link's framing, reused from the firmware: COBS, CRC16 and frames.
 add_library(vehkernel_bridge_link STATIC
   ${VK_ROOT}/modules/link/src/cobs.cpp
@@ -74,6 +103,8 @@ target_include_directories(vehkernel_bridge_link PUBLIC ${VK_ROOT}/modules/link/
 add_library(vehkernel_bridge_core STATIC
   src/session.cpp
   src/float_param_reader.cpp
+  src/param_client.cpp
+  src/param_metadata.cpp
   src/request_tracker.cpp
   src/setpoint_scheduler.cpp
   src/serial_transport.cpp
@@ -108,15 +139,17 @@ endforeach()
 option(VK_CLANG_TIDY "Run clang-tidy on the Bridge's own sources" OFF)
 set(bridge_tidy_targets vehkernel_bridge_core vehkernel_bridge_outputs bridge)
 if(BUILD_TESTING)
-  list(APPEND bridge_tidy_targets test_session test_frames test_outputs test_imu_noise test_cmd_vel test_setpoint_scheduler test_request_tracker)
+  list(APPEND bridge_tidy_targets test_session test_frames test_outputs test_imu_noise test_cmd_vel test_setpoint_scheduler test_request_tracker test_params)
 endif()
 
-add_executable(bridge src/main.cpp src/bridge_node.cpp)
+add_executable(bridge src/main.cpp src/bridge_node.cpp src/param_descriptor.cpp)
 target_link_libraries(bridge PRIVATE vehkernel_bridge_core vehkernel_bridge_outputs rclcpp::rclcpp)
-ament_target_dependencies(bridge PUBLIC tf2_ros std_srvs)
+ament_target_dependencies(bridge PUBLIC ament_index_cpp tf2_ros std_srvs)
+add_dependencies(bridge vehkernel_bridge_params)
 target_compile_options(bridge PRIVATE -Wall -Wextra -Wshadow -Werror)
 
 install(TARGETS bridge DESTINATION lib/${PROJECT_NAME})
+install(FILES ${generated_params_json} DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 # An RViz config for a desktop machine on the same ROS2 network; the Bridge does not need RViz.
 install(DIRECTORY rviz DESTINATION share/${PROJECT_NAME})
@@ -146,12 +179,16 @@ if(BUILD_TESTING)
   ament_add_gtest(test_request_tracker test/test_request_tracker.cpp)
   target_link_libraries(test_request_tracker vehkernel_bridge_core)
   target_compile_options(test_request_tracker PRIVATE -Wall -Wextra -Wshadow -Werror)
+  ament_add_gtest(test_params test/test_params.cpp)
+  target_link_libraries(test_params vehkernel_bridge_core)
+  target_compile_options(test_params PRIVATE -Wall -Wextra -Wshadow -Werror)
 
   # L5 (ADR-0018, spec 0015): SITL and the Bridge in ROS2. The test needs a SITL build, whose
   # executable VK_SITL_EXECUTABLE names; without it the test is skipped and passes. The timeout
   # covers the 10 s of COM_DISARM_IDLE it waits out, with room for a slow runner.
   find_package(launch_testing_ament_cmake REQUIRED)
   add_launch_test(test/test_sitl_bridge.py TIMEOUT 180)
+  add_launch_test(test/test_sitl_params.py TIMEOUT 120)
 endif()
 
 if(VK_CLANG_TIDY)
