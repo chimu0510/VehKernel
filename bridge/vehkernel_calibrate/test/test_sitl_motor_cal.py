@@ -53,7 +53,11 @@ def _stop(process: subprocess.Popen) -> None:
 class TestSitlMotorCalibration(unittest.TestCase):
     def test_floor_auto_id_swapped_outputs_reversed_motor_and_encoder(self) -> None:
         port = _free_udp_port()
-        msg_dir = Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        msg_dir = (
+            Path(os.environ["VK_MSG_PYTHON_DIR"])
+            if os.environ.get("VK_MSG_PYTHON_DIR")
+            else Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        )
         sitl_proc = subprocess.Popen(
             [
                 SITL,

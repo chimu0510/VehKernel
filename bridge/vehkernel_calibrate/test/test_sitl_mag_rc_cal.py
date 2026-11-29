@@ -74,7 +74,11 @@ class TestSitlMagRcCalibration(unittest.TestCase):
     def test_mag_3d_recovers_sitl_offset_scale_and_passes_arm_check(self) -> None:
         link_port = free_udp_port()
         ctrl_port = free_udp_port()
-        msg_dir = Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        msg_dir = (
+            Path(os.environ["VK_MSG_PYTHON_DIR"])
+            if os.environ.get("VK_MSG_PYTHON_DIR")
+            else Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        )
 
         mag_offset = (12.0, -8.0, 5.0)
         mag_scale = (1.12, 0.90, 1.02)
@@ -164,7 +168,11 @@ class TestSitlMagRcCalibration(unittest.TestCase):
 
     def test_radio_rc_calibrates_via_sim_gamepad_and_passes_arm_check(self) -> None:
         link_port = free_udp_port()
-        msg_dir = Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        msg_dir = (
+            Path(os.environ["VK_MSG_PYTHON_DIR"])
+            if os.environ.get("VK_MSG_PYTHON_DIR")
+            else Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        )
 
         sitl_proc = subprocess.Popen(
             [SITL, "--duration", "0", "--udp", f"127.0.0.1:{link_port}"],

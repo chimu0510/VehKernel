@@ -66,7 +66,11 @@ class _PreviewOnlyGyroRunner:
 class TestSitlDirectLink(unittest.TestCase):
     def test_noop_commit_and_abort_leave_cal_unchanged(self) -> None:
         port = _free_udp_port()
-        msg_dir = Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        msg_dir = (
+            Path(os.environ["VK_MSG_PYTHON_DIR"])
+            if os.environ.get("VK_MSG_PYTHON_DIR")
+            else Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        )
         sitl_proc = subprocess.Popen(
             [SITL, "--duration", "0", "--udp", f"127.0.0.1:{port}"],
             start_new_session=True,

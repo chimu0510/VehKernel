@@ -61,7 +61,11 @@ class TestSitlImuCalibration(unittest.TestCase):
     def test_end_to_end_imu_calibration_and_arm_check(self) -> None:
         link_port = _free_udp_port()
         sim_ctrl_port = _free_udp_port()
-        msg_dir = Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        msg_dir = (
+            Path(os.environ["VK_MSG_PYTHON_DIR"])
+            if os.environ.get("VK_MSG_PYTHON_DIR")
+            else Path(SITL).resolve().parents[1] / "generated" / "schema" / "python"
+        )
 
         gyro_offset = (0.04, -0.025, 0.03)
         accel_offset = (0.25, -0.18, 0.35)
