@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import select
 import sys
+import time
 from typing import Any
 
 from vehkernel_calibrate.core.dag import CalibrationDag
@@ -63,6 +65,44 @@ def _build_transport(args: argparse.Namespace) -> McuTransport:
     raise ValueError(f"Unknown transport: {args.transport}")
 
 
+def _prompt_with_live_polling(
+    session: CalibrationSession,
+    prompt_text: str,
+    input_fn: Any,
+    output_fn: Any,
+) -> str:
+    """Reads a prompt response while continuously polling transport telemetry."""
+    if input_fn is not input or not hasattr(session.transport, "poll"):
+        return str(input_fn(prompt_text))
+    try:
+        stdin_fd = sys.stdin.fileno()
+    except (AttributeError, OSError, ValueError):
+        return str(input_fn(prompt_text))
+
+    output_fn(prompt_text)
+    last_status_at = 0.0
+    wrote_live = False
+    while True:
+        session.transport.poll(0.02)
+        now = time.monotonic()
+        if now - last_status_at >= 0.2:
+            live = session.live_status()
+            if live:
+                sys.stdout.write(f"\r  [live] {live}\033[K")
+                sys.stdout.flush()
+                wrote_live = True
+            last_status_at = now
+        ready, _, _ = select.select([stdin_fd], [], [], 0.03)
+        if ready:
+            line = sys.stdin.readline()
+            if wrote_live:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+            if line == "":
+                raise EOFError
+            return line.rstrip("\r\n")
+
+
 def _run_step_interactive(
     session: CalibrationSession,
     step_id: str,
@@ -78,6 +118,8 @@ def _run_step_interactive(
         for ev in events:
             if isinstance(ev, Error):
                 output_fn(f"[error] {ev.code}: {ev.message}")
+                if session.active_step == step_id:
+                    session.dispatch(CancelStep(step_id=step_id))
                 return 1
             if isinstance(ev, PromptUser):
                 output_fn(f"[prompt] {ev.message}")
@@ -85,7 +127,13 @@ def _run_step_interactive(
                 if auto_confirm:
                     resp = default_opt
                 else:
-                    resp = input_fn(f"  Choose ({'/'.join(ev.options)}): ").strip() or default_opt
+                    raw = _prompt_with_live_polling(
+                        session,
+                        f"  Choose ({'/'.join(ev.options)}, Enter='{default_opt}'): ",
+                        input_fn,
+                        output_fn,
+                    )
+                    resp = raw.strip() or default_opt
                 if resp.lower() in ("cancel", "abort", "no", "q"):
                     session.dispatch(CancelStep(step_id=step_id))
                     output_fn(f"[aborted] Step '{step_id}' cancelled; MCU left unchanged.")

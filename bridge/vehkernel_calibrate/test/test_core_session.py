@@ -157,3 +157,47 @@ def test_register_default_routines_covers_all_l1_to_l3_steps() -> None:
         "rgbd_yaw",
     }
     assert expected.issubset(session._runners.keys())
+
+
+def test_runner_error_clears_active_step_so_retry_succeeds() -> None:
+    class _FailingThenPassingRunner:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.cancelled = False
+
+        def on_start(self, ctx: StepContext, options: dict[str, object]) -> list[object]:
+            ctx.pending_prompt_id = "go"
+            return [PromptUser(step_id=ctx.step_id, prompt_id="go", message="Go")]
+
+        def on_prompt(self, ctx: StepContext, prompt_id: str, response: str) -> list[object]:
+            self.calls += 1
+            if self.calls == 1:
+                return [Error(step_id=ctx.step_id, code="insufficient_data", message="Need more data")]
+            ctx.proposed_params = {"CAL_GYR_XOFF": 0.01}
+            ctx.ready_to_commit = True
+            return [PreviewResult(step_id=ctx.step_id, proposed_params=dict(ctx.proposed_params), summary="ok")]
+
+        def on_cancel(self) -> None:
+            self.cancelled = True
+
+        def live_status(self, _ctx: StepContext) -> str:
+            return "live-ok"
+
+    transport = FakeTransport()
+    session = CalibrationSession(transport)
+    session.sync()
+    runner = _FailingThenPassingRunner()
+    session.register_runner("gyro_bias", runner)
+
+    session.dispatch(StartStep("gyro_bias"))
+    assert session.live_status() == "live-ok"
+    err_events = session.dispatch(ConfirmPrompt("gyro_bias", "go", "ok"))
+    assert isinstance(err_events[0], Error)
+    assert session.active_step is None
+    assert runner.cancelled is True
+
+    # Retrying the same step must succeed instead of failing with step_in_progress.
+    retry_start = session.dispatch(StartStep("gyro_bias"))
+    assert isinstance(retry_start[0], PromptUser)
+    retry_ok = session.dispatch(ConfirmPrompt("gyro_bias", "go", "ok"))
+    assert isinstance(retry_ok[0], PreviewResult)

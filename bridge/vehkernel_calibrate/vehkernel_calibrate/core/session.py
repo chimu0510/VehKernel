@@ -208,6 +208,15 @@ class CalibrationSession:
     def active_step(self) -> str | None:
         return self._active.step_id if self._active is not None else None
 
+    def live_status(self) -> str | None:
+        """Returns optional live progress text from the active runner while awaiting input."""
+        if self._active is None:
+            return None
+        runner = self._runners.get(self._active.step_id)
+        if runner is not None and hasattr(runner, "live_status"):
+            return runner.live_status(self._active)
+        return None
+
     def sync(self) -> list[SessionEvent]:
         """Reads MCU parameters and updates DAG states."""
         before = self.dag.states()
@@ -299,7 +308,12 @@ class CalibrationSession:
             initial_params=initial_params,
         )
         self._active = ctx
-        return runner.on_start(ctx, action.options)
+        events = runner.on_start(ctx, action.options)
+        if any(isinstance(e, Error) for e in events) and not ctx.ready_to_commit and ctx.pending_prompt_id is None:
+            if hasattr(runner, "on_cancel"):
+                runner.on_cancel()
+            self._active = None
+        return events
 
     def _handle_prompt(self, action: ConfirmPrompt) -> list[SessionEvent]:
         if self._active is None or self._active.step_id != action.step_id:
@@ -312,7 +326,11 @@ class CalibrationSession:
             ]
         runner = self._runners[action.step_id]
         events = runner.on_prompt(self._active, action.prompt_id, action.response)
-        if action.response.lower() in ("cancel", "abort", "no") and not self._active.ready_to_commit:
+        is_cancel = action.response.lower() in ("cancel", "abort", "no")
+        has_error = any(isinstance(e, Error) for e in events)
+        if (is_cancel or has_error) and not self._active.ready_to_commit:
+            if hasattr(runner, "on_cancel"):
+                runner.on_cancel()
             self._active = None
         return events
 
@@ -325,6 +343,9 @@ class CalibrationSession:
                     message=f"Step '{action.step_id}' is not active",
                 )
             ]
+        runner = self._runners.get(action.step_id)
+        if runner is not None and hasattr(runner, "on_cancel"):
+            runner.on_cancel()
         prior = self._active.prior_state
         self._active = None
         return [

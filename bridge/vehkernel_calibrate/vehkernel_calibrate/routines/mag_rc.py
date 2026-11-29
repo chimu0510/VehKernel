@@ -110,6 +110,19 @@ class Mag3dRunner:
             step = min(0.05, max(0.005, deadline - time.monotonic()))
             self._transport.poll(step)
 
+    def on_cancel(self) -> None:
+        self._recording = False
+
+    def live_status(self, _ctx: StepContext) -> str | None:
+        if not self._recording:
+            return None
+        st = self._tracker.status()
+        need = int(self._options.get("min_octants", DEFAULT_MIN_OCTANTS))
+        return (
+            f"octants {st.covered_count}/8 (need >= {need}), "
+            f"samples={st.total_samples}, per-octant={list(st.counts)}"
+        )
+
     def on_start(self, ctx: StepContext, options: Mapping[str, Any]) -> list[SessionEvent]:
         self._ensure_subscribed()
         self._options = dict(options)
@@ -229,6 +242,25 @@ class RadioRcRunner:
         self._buffer.clear()
         return samples
 
+    def on_cancel(self) -> None:
+        self._recording = False
+
+    def live_status(self, ctx: StepContext) -> str | None:
+        if not self._recording:
+            return None
+        n = len(self._buffer)
+        if n == 0:
+            return "waiting for connected RC input (0 samples)"
+        if ctx.pending_prompt_id == "rc_sweep":
+            spans = [
+                max(s[i] for s in self._buffer) - min(s[i] for s in self._buffer)
+                for i in range(4)
+            ]
+            span_txt = ", ".join(f"ch{i + 1}:{spans[i]:.2f}" for i in range(4))
+            return f"samples={n}, spans=[{span_txt}]"
+        last = self._buffer[-1]
+        return f"samples={n}, sticks=({last[0]:+.2f}, {last[1]:+.2f}, {last[2]:+.2f}, {last[3]:+.2f})"
+
     def on_start(self, ctx: StepContext, options: Mapping[str, Any]) -> list[SessionEvent]:
         self._ensure_subscribed()
         self._options = dict(options)
@@ -253,6 +285,8 @@ class RadioRcRunner:
 
         if prompt_id == "rc_centre":
             samples = self._collect_stage(float(self._options.get("centre_duration_s", 0.3)))
+            if len(samples) > 30:
+                samples = samples[-30:]
             try:
                 self._trims = solve_rc_centre(
                     samples,
