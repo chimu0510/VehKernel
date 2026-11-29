@@ -1,6 +1,6 @@
 # Spec 0019: Guided calibration with dependency locking
 
-**Status**: in progress. Issue: [#232](https://github.com/chimu0510/VehKernel/issues/232); tickets #233 to #243, with the hardware check in #239.
+**Status**: done. Issue: [#232](https://github.com/chimu0510/VehKernel/issues/232); tickets #233 to #243, hardware check recorded in #239.
 
 Until this spec is done, this file and its issue carry the same spec; update both in the same edit.
 

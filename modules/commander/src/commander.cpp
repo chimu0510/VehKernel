@@ -223,7 +223,9 @@ ArmingChecks Commander::evaluate_arming(std::uint64_t now_us, core::ControlSourc
     } else if (!inputs_.cal_mag_valid) {
         fail(core::ArmingResult::MagNotCalibrated);
     }
-    if ((settings_.arm_check & core::arm_checks::cal_mot) == 0U) {
+    // TEST mode is where motor identification runs (bounded open-loop pulse, ADR-0030),
+    // so CAL_MOT is skipped in TEST mode to avoid deadlocking motor_id when COM_ARM_CHECK enables CAL_MOT.
+    if ((settings_.arm_check & core::arm_checks::cal_mot) == 0U || state_.mode == core::Mode::Test) {
         skip(core::ArmingResult::MotNotCalibrated);
     } else if (!inputs_.cal_mot_valid) {
         fail(core::ArmingResult::MotNotCalibrated);

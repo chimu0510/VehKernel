@@ -209,7 +209,7 @@ TEST(CalibrationFingerprintTest, CommanderTaskEnforcesAndRecomputesOnParameterUp
                      .source = 0,
                      .sequence = 1,
                      .command = static_cast<std::uint8_t>(Command::Mode),
-                     .argument = static_cast<std::uint8_t>(Mode::Test)});
+                     .argument = static_cast<std::uint8_t>(Mode::Companion)});
     fake_now += 5'000;
     queue.process();
 
@@ -277,6 +277,33 @@ TEST(CalibrationFingerprintTest, CommanderTaskEnforcesAndRecomputesOnParameterUp
     }
     EXPECT_NE(checks.skipped & (1U << static_cast<std::uint8_t>(ArmingResult::MagNotCalibrated)), 0U);
     EXPECT_EQ(checks.failing & (1U << static_cast<std::uint8_t>(ArmingResult::MagNotCalibrated)), 0U);
+}
+
+TEST(CalibrationArmingTest, TestModeSkipsCalMotCheckSoMotorIdCanRun)
+{
+    vk::commander::Commander commander;
+    vk::commander::Inputs inputs{};
+    inputs.board_verified = true;
+    inputs.actuator_power = true;
+    inputs.actuators_started = true;
+    inputs.cal_imu_valid = true;
+    inputs.cal_mag_valid = true;
+    inputs.cal_mot_valid = false;
+    inputs.cal_rc_valid = true;
+
+    vk::commander::Settings settings{};
+    settings.arm_check = vk::core::arm_checks::all;
+
+    commander.update(1'000'000, inputs, settings);
+    commander.update(2'000'000, inputs, settings);
+    ASSERT_EQ(commander.request_mode(2'000'000, 0, vk::core::Mode::Companion), vk::core::ModeResult::Ok);
+    EXPECT_EQ(commander.request_arming(2'000'000, 0, true), vk::core::ArmingResult::MotNotCalibrated);
+
+    ASSERT_EQ(commander.request_mode(2'010'000, 0, vk::core::Mode::Test), vk::core::ModeResult::Ok);
+    const auto checks = commander.evaluate_arming(2'010'000, 0);
+    EXPECT_NE(checks.skipped & (1U << static_cast<std::uint8_t>(vk::core::ArmingResult::MotNotCalibrated)), 0U);
+    EXPECT_EQ(checks.failing & (1U << static_cast<std::uint8_t>(vk::core::ArmingResult::MotNotCalibrated)), 0U);
+    EXPECT_EQ(commander.request_arming(2'010'000, 0, true), vk::core::ArmingResult::Ok);
 }
 
 }  // namespace
