@@ -67,20 +67,22 @@ Run SITL in one terminal inside the development container:
 vk build/sitl/app/vehkernel-sitl --duration 0 --link udp --udp 127.0.0.1:15600
 ```
 
-In a second terminal on Ubuntu 24.04 with ROS2 Jazzy sourced (`source ~/vk_ws/install/setup.bash`), launch the Bridge and Nav2 using the zero-sensor `sitl` profile:
+In a second terminal on Ubuntu 24.04 with ROS2 Jazzy and the workspace sourced, launch the Bridge and Nav2 using the zero-sensor `sitl` profile:
 
 ```bash
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
 ros2 launch vehkernel_bringup navigation.launch.py \
   vehicle:=sitl \
   localization:=none \
   bridge:=true
 ```
 
-Arm and switch the vehicle to `COMPANION` mode via the Bridge services ([ROS2 Bridge](ros2-bridge.md#topics-services-and-parameters)):
+Switch to `COMPANION` mode first (the MCU accepts `COMPANION` only while disarmed), then arm via the Bridge services ([ROS2 Bridge](ros2-bridge.md#topics-services-and-parameters)):
 
 ```bash
-ros2 service call /vehkernel/arm std_srvs/srv/SetBool "{data: true}"
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
 ros2 service call /vehkernel/set_mode vehkernel_msgs/srv/SetMode "{mode_name: COMPANION}"
+ros2 service call /vehkernel/arm std_srvs/srv/SetBool "{data: true}"
 ```
 
 Send a `NavigateToPose` goal (from RViz2 `Nav2 Goal` or `ros2 action send_goal`):
@@ -95,24 +97,29 @@ ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose \
 Ensure `vehkernel-bridge.service` is running (or pass `bridge:=true` with `bridge_transport:=serial` and `bridge_serial_device:=/dev/vehkernel-link`):
 
 ```bash
-source ~/vk_ws/install/setup.bash
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
 ros2 launch vehkernel_bringup navigation.launch.py \
   vehicle:=wheeltec-4wd-diff \
   localization:=slam_toolbox \
   mode:=mapping
 ```
 
-Drive the vehicle around the space to build a map. When using `teleop_twist_keyboard` from the desktop, pass `stamped:=true` to match the Bridge's `TwistStamped` `/cmd_vel` subscription ([ROS2 Bridge](ros2-bridge.md#driving)):
+Drive the vehicle around the space to build a map. Either switch the RC transmitter to `MANUAL` and drive with the sticks ([Driving the wheels](driving.md#remote-control)), or switch to `COMPANION`, arm (from a shell with `~/vk_ws/install/setup.bash` sourced so `vehkernel_msgs/srv/SetMode` resolves), and drive with `teleop_twist_keyboard --ros-args -p stamped:=true` ([ROS2 Bridge](ros2-bridge.md#driving)):
 
 ```bash
+# On the companion computer (or any host with ~/vk_ws built):
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
+ros2 service call /vehkernel/set_mode vehkernel_msgs/srv/SetMode "{mode_name: COMPANION}"
+ros2 service call /vehkernel/arm std_srvs/srv/SetBool "{data: true}"
+
+# On the desktop (or companion):
 ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p stamped:=true
 ```
-
-Alternatively, switch the RC transmitter to `MANUAL` and drive with the sticks ([Driving the wheels](driving.md#remote-control)).
 
 When the map is complete, save both the `slam_toolbox` pose-graph and the Nav2 occupancy grid under `~/.local/share/vehkernel/maps/<name>/`:
 
 ```bash
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
 ros2 run vehkernel_bringup save_map office
 ```
 
@@ -121,7 +128,7 @@ ros2 run vehkernel_bringup save_map office
 Launch in localization mode with `slam_toolbox` or `amcl`, passing the saved map name:
 
 ```bash
-source ~/vk_ws/install/setup.bash
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
 ros2 launch vehkernel_bringup navigation.launch.py \
   vehicle:=wheeltec-4wd-diff \
   localization:=amcl \
@@ -133,9 +140,14 @@ For `slam_toolbox` localization instead of `amcl`, pass `localization:=slam_tool
 In RViz2 on the desktop (`rviz2 -d bridge/vehkernel_bringup/rviz/navigation.rviz`):
 
 1. Confirm the fixed frame is `map` and verify the `/<name>/scan` and `/<name>/points` displays align with the map walls.
-2. Use **2D Pose Estimate** to set the initial pose (required for `amcl`, or to relocalize `slam_toolbox`).
-3. Arm the vehicle and switch to `COMPANION` mode via the Bridge services (or confirm the operator has enabled `COMPANION`).
-4. Use **Nav2 Goal** to send an autonomous navigation goal.
+2. `amcl` auto-initializes at `(0, 0, 0)` on launch so Nav2 activates immediately; use **2D Pose Estimate** whenever the vehicle starts away from or rotated relative to the map origin, or to relocalize `slam_toolbox`.
+3. Switch to `COMPANION` mode and arm the vehicle from a shell on the companion computer (or any host with `vehkernel_msgs` built and sourced—otherwise `ros2 service call` reports `The passed service type is invalid`):
+   ```bash
+   source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
+   ros2 service call /vehkernel/set_mode vehkernel_msgs/srv/SetMode "{mode_name: COMPANION}"
+   ros2 service call /vehkernel/arm std_srvs/srv/SetBool "{data: true}"
+   ```
+4. Use **Nav2 Goal** to send an autonomous navigation goal. To stop and disarm afterwards, call `/vehkernel/arm` with `{data: false}`.
 
 ## Safety and RC takeover
 

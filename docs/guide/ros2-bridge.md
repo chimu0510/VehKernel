@@ -176,9 +176,10 @@ def generate_launch_description():
 
 ## Driving
 
-The vehicle boots in `STANDBY`. A ROS2 node asks for `COMPANION`, which makes the Bridge's Link the source in control, then arms ([Driving the wheels](driving.md)):
+The vehicle boots in `STANDBY`. From a shell with ROS2 Jazzy and `vehkernel_msgs` sourced (typically on the companion computer; calling `/vehkernel/set_mode` without sourcing `~/vk_ws/install/setup.bash` fails with `The passed service type is invalid`), request `COMPANION` first (accepted only while disarmed), then arm ([Driving the wheels](driving.md)):
 
 ```bash
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
 ros2 service call /vehkernel/set_mode vehkernel_msgs/srv/SetMode "{mode_name: COMPANION}"
 ros2 service call /vehkernel/arm std_srvs/srv/SetBool "{data: true}"
 ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/TwistStamped "{twist: {linear: {x: 0.2}}}"

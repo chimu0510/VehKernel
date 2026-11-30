@@ -177,8 +177,9 @@ On the **desktop machine** (with matching `ROS_DOMAIN_ID` and `ufw` allowing UDP
 > [!WARNING]
 > **Lift all wheels completely off the ground before arming for the first time.** Confirm `MOT_OUT_MAX` is kept low (the default `0.3` caps output at 30 % duty) and keep a physical power cutoff or Emergency Stop ready. Verify motor-to-encoder direction with `bringup motors` first ([Motor bring-up](driving.md#motor-bring-up)).
 
-   Switch to `COMPANION` mode, arm, send a gentle forward velocity setpoint, and disarm ([Driving](ros2-bridge.md#driving)):
+   On the companion computer (or any host with `~/vk_ws/install/setup.bash` sourced so `vehkernel_msgs/srv/SetMode` resolves), switch to `COMPANION` mode, arm, send a gentle forward velocity setpoint, and disarm ([Driving](ros2-bridge.md#driving)):
    ```bash
+   source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
    ros2 service call /vehkernel/set_mode vehkernel_msgs/srv/SetMode "{mode_name: COMPANION}"
    ros2 service call /vehkernel/arm std_srvs/srv/SetBool "{data: true}"
    ros2 topic pub -r 10 --times 20 /cmd_vel geometry_msgs/msg/TwistStamped "{twist: {linear: {x: 0.2}}}"
