@@ -923,15 +923,17 @@ def generate_nav2_overlay(
         # on the 2.5 cm local_costmap while keeping inflation_layer enabled on global_costmap.
         local_footprint_params: dict[str, Any] = {
             "footprint": f"[{pts_str}]",
-            "footprint_padding": 0.01,
+            "footprint_padding": 0.0,
             "inflation_layer": {"enabled": False},
         }
         # NavfnPlanner is a circular 2D planner that only enforces robot_radius as its
-        # impassable inscribed radius. Using 0.8 * half_width keeps narrow doorways
-        # (0.75-0.85 m) open on the 5 cm global grid (with inflation_layer centering the
-        # path) while local_costmap enforces the exact oriented polygon locally.
+        # impassable inscribed radius. Keep robot_radius close to half_width (half_width - 0.015)
+        # so global paths never cut corners closer than the chassis half-width while leaving
+        # narrow 0.80 m doorways passable (and centered by global_costmap inflation_layer).
         half_width = max(abs(y) for _, y in profile.footprint.polygon)
-        global_footprint_params: dict[str, Any] = {"robot_radius": round(half_width * 0.8, 3)}
+        global_footprint_params: dict[str, Any] = {
+            "robot_radius": round(max(half_width - 0.015, 0.05), 3),
+        }
     else:
         local_footprint_params = {"robot_radius": profile.footprint.radius}
         global_footprint_params = {"robot_radius": profile.footprint.radius}

@@ -50,9 +50,9 @@ controller_server:
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       desired_linear_vel: 0.5
-      lookahead_dist: 0.45
-      min_lookahead_dist: 0.30
-      max_lookahead_dist: 0.65
+      lookahead_dist: 0.38
+      min_lookahead_dist: 0.25
+      max_lookahead_dist: 0.60
       lookahead_time: 1.5
       rotate_to_heading_angular_vel: 1.0
       transform_tolerance: 0.1
@@ -60,7 +60,7 @@ controller_server:
       min_approach_linear_velocity: 0.05
       approach_velocity_scaling_dist: 0.5
       use_collision_detection: true
-      max_allowed_time_to_collision_up_to_carrot: 0.35
+      max_allowed_time_to_collision_up_to_carrot: 0.25
       use_regulated_linear_velocity_scaling: true
       use_cost_regulated_linear_velocity_scaling: false
       regulated_linear_scaling_min_radius: 0.9
@@ -136,8 +136,8 @@ global_costmap:
         observation_sources: ""
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.5
-        inflation_radius: 0.55
+        cost_scaling_factor: 2.5
+        inflation_radius: 0.70
       always_send_full_costmap: false
 
 planner_server:
