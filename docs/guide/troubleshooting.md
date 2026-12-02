@@ -186,11 +186,16 @@ tools/setup/vk_setup.py --role <dev|flash|companion|desktop> --check
 
 ### RViz2 stutters, freezes, and teleports over Wi-Fi
 
-- **Cause:** Even when on-board `/odom` runs smoothly at 50 Hz and CPU has ample headroom, Wi-Fi power-save mode on the companion computer (`iw dev wlan0 get power_save` reports `Power save: on`) buffers UDP packets and delivers them in bursts with 0.5–1.5 s latency spikes. Subscribing to full `PointCloud2` (`/front_camera/points`, ~1.2 MB/frame) over Wi-Fi compounds the issue through UDP IP fragmentation, and `slam_toolbox` only republishes `/map` every `map_update_interval` (default 2.0 s).
+- **Cause:** Over Wi-Fi (especially 2.4 GHz hotspots), Wi-Fi power-save mode (`Power save: on`) buffers UDP frames into 0.5–1.5 s bursts, and subscribing to large `Reliable` ROS2 topics (`/map`, `/global_costmap/costmap`, `/cloud_map`, or `/front_camera/points`) fragments each message into hundreds of UDP packets. Without CycloneDDS retransmission limits, dropped fragments trigger an `ACKNACK` retransmission storm that collapses the Wi-Fi PHY rate and can stall even SSH.
 - **Fix:** Follow the step-by-step [Network and DDS tuning (Wi-Fi)](navigation.md#network-and-dds-tuning-wi-fi) checklist:
-  1. Disable Wi-Fi power save on the companion computer (`sudo iw dev wlan0 set power_save off` and `wifi.powersave = 2`).
-  2. Keep **Front Depth Cloud** disabled in desktop RViz2 over Wi-Fi (default in `navigation.rviz`; on-board `voxel_layer` still runs locally).
-  3. Raise the Linux UDP receive/send buffers (`99-ros2-udp.conf`) and switch both machines—including `~/.config/vehkernel/bridge.env`—to CycloneDDS (`rmw_cyclonedds_cpp`) with `<AllowMulticast>spdp</AllowMulticast>`.
+  1. Disable Wi-Fi power save permanently on both machines (`wifi.powersave = 2`) and use 5 GHz when available.
+  2. During mapping over Wi-Fi, keep **Front Depth Cloud**, **Global Costmap**, **Local Costmap**, and `/cloud_map` disabled in desktop RViz2 (view `/map`, **Front LiDAR**, and **TF**; on-board obstacle avoidance still runs locally).
+  3. Raise the Linux UDP receive/send buffers (`99-ros2-udp.conf`) and configure CycloneDDS (`rmw_cyclonedds_cpp`) on both machines—including `~/.config/vehkernel/bridge.env`—with `<AllowMulticast>spdp</AllowMulticast>`, pinned `<NetworkInterface>`/`<Peer>`, and the `<Internal>` anti-storm limits (`AutoReschedNackDelay`, `RetransmitMerging=adaptive`, `MaxQueuedRexmitBytes`, `BurstSize/MaxRexmit`, `Watermarks/WhcHigh`).
+
+### ROS2 CLI hangs or RViz2 sees no topics after switching Wi-Fi or Ethernet
+
+- **Cause:** CycloneDDS binds its unicast UDP socket to the IP address active when each process starts and does not re-bind when an interface changes subnet (for example moving between a router and a laptop Wi-Fi hotspot). A stale `vehkernel-bridge.service` stays bound to the old IP (`ddsi_udp_conn_write ... failed`), blocking both remote RViz2 and local `odom -> base_link` TF consumers (`icp_odometry`, `slam_toolbox`), while a stale `ros2-daemon` or outdated `<NetworkInterface>`/`<Peer>` in `~/.config/vehkernel/cyclonedds.xml` prevents discovery.
+- **Fix:** Follow [Switching Wi-Fi or Ethernet networks](navigation.md#switching-wi-fi-or-ethernet-networks): update `<NetworkInterface>` and `<Peer>` in `~/.config/vehkernel/cyclonedds.xml` on both machines, restart `vehkernel-bridge.service` on the companion computer (confirming `ss -ulnp | grep bridge` shows the new IP), and run `ros2 daemon stop && ros2 daemon start` on both machines before relaunching `navigation.launch.py` and `rviz2`.
 
 ### SLAM map warps rectangular rooms or robot heading looks tilted against walls
 

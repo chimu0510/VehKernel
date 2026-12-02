@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# CycloneDDS network profiles for Vehkernel (copy to ~/.config/vehkernel/networks.toml).
+default_role = "desktop" # "desktop" or "companion"
+
+[profiles.lan]
+description = "Router / LAN (192.168.0.0/24)"
+desktop_interface = "enp8s0"
+desktop_ip = "192.168.0.138"
+companion_interface = "wlan0"
+companion_ip = "192.168.0.172"
+companion_ssh = "ubuntu@192.168.0.172"
+
+[profiles.hotspot]
+description = "Laptop Wi-Fi hotspot (10.42.0.0/24)"
+desktop_interface = "wlp7s0"
+desktop_ip = "10.42.0.1"
+companion_interface = "wlan0"
+companion_ip = "10.42.0.54"
+companion_ssh = "ubuntu@10.42.0.54"
