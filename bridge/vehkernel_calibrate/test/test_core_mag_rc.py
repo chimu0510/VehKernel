@@ -365,6 +365,61 @@ def test_radio_rc_routine_runs_all_stages_and_commits() -> None:
     assert transport.params["CAL_RC_FP"] == expected_fp
 
 
+def test_rc_solver_ignores_transition_leftover_on_previous_axis() -> None:
+    trims = (0.0, 0.0, 0.0, 0.0)
+    centre = [trims] * 6
+    sweep = [(-1.0, -1.0, -1.0, -1.0), (1.0, 1.0, 1.0, 1.0)]
+    forward = [(0.0, 1.0, 0.0, 0.0)] * 10
+    # Leftover +1.0 on ch2 right after confirming forward must not tie-break over held +1.0 on ch3.
+    right = [(0.0, 1.0, 0.0, 0.0)] * 3 + [(0.0, 0.0, 1.0, 0.0)] * 12
+
+    fit = solve_rc_calibration(centre, sweep, forward, right)
+    assert fit.map_vx == 2
+    assert fit.map_yaw == 3
+    assert fit.revs == (0, 0, 0, 0)
+
+
+def test_radio_rc_routine_uses_tail_samples_for_mapping() -> None:
+    params = _base_mcu_params()
+    transport = _MockTransport(params)
+    session = CalibrationSession(transport)
+    register_mag_rc_routines(session)
+    session.sync()
+
+    opts = {
+        "centre_duration_s": 0.0,
+        "sweep_duration_s": 0.0,
+        "map_duration_s": 0.0,
+    }
+    session.dispatch(StartStep("radio_rc", options=opts))
+
+    for _ in range(6):
+        transport.emit("manual_control_input", SimpleNamespace(connected=True, sticks=(0.0, 0.0, 0.0, 0.0)))
+    session.dispatch(ConfirmPrompt("radio_rc", "rc_centre", "ok"))
+
+    transport.emit("manual_control_input", SimpleNamespace(connected=True, sticks=(-1.0, -1.0, -1.0, -1.0)))
+    transport.emit("manual_control_input", SimpleNamespace(connected=True, sticks=(1.0, 1.0, 1.0, 1.0)))
+    session.dispatch(ConfirmPrompt("radio_rc", "rc_sweep", "ok"))
+
+    for _ in range(20):
+        transport.emit("manual_control_input", SimpleNamespace(connected=True, sticks=(0.0, 1.0, 0.0, 0.0)))
+    session.dispatch(ConfirmPrompt("radio_rc", "rc_forward", "ok"))
+
+    # Even with many leftover ch2=+1.0 frames before the user switches to ch3=+1.0, tail slicing selects ch3.
+    for _ in range(30):
+        transport.emit("manual_control_input", SimpleNamespace(connected=True, sticks=(0.0, 1.0, 0.0, 0.0)))
+    for _ in range(15):
+        transport.emit("manual_control_input", SimpleNamespace(connected=True, sticks=(0.0, 0.0, 1.0, 0.0)))
+    events = session.dispatch(ConfirmPrompt("radio_rc", "rc_right", "ok"))
+    assert not any(isinstance(e, Error) for e in events)
+    previews = [e for e in events if isinstance(e, PreviewResult)]
+    assert len(previews) == 1
+    assert previews[0].proposed_params["RC_MAP_VX"] == 2
+    assert previews[0].proposed_params["RC_MAP_YAW"] == 3
+    assert previews[0].proposed_params["RC2_REV"] == 0
+    assert previews[0].proposed_params["RC3_REV"] == 0
+
+
 def test_extract_mag_field_converts_ros2_flu_tesla_to_frd_ut() -> None:
     from vehkernel_calibrate.routines.mag_rc import _extract_mag_field
 

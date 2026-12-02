@@ -330,7 +330,10 @@ class RadioRcRunner:
             ]
 
         if prompt_id == "rc_forward":
-            self._forward_samples = self._collect_stage(float(self._options.get("map_duration_s", 0.25)))
+            samples = self._collect_stage(float(self._options.get("map_duration_s", 0.25)))
+            if len(samples) > 15:
+                samples = samples[-15:]
+            self._forward_samples = samples
             ctx.pending_prompt_id = "rc_right"
             return [
                 ProgressUpdate(step_id=ctx.step_id, progress=0.85, message="Forward motion captured."),
@@ -344,6 +347,8 @@ class RadioRcRunner:
 
         if prompt_id == "rc_right":
             right_samples = self._collect_stage(float(self._options.get("map_duration_s", 0.25)))
+            if len(right_samples) > 15:
+                right_samples = right_samples[-15:]
             self._recording = False
             ctx.pending_prompt_id = None
             try:

@@ -137,18 +137,18 @@ def _detect_dominant_axis(
             f"No samples recorded for '{motion_label}' stick motion",
         )
 
+    n = len(samples)
     best_axis = -1
     best_signed_delta = 0.0
     best_abs_delta = 0.0
 
     for axis in range(4):
-        for s in samples:
-            delta = float(s[axis]) - trims[axis]
-            abs_d = abs(delta)
-            if abs_d > best_abs_delta:
-                best_abs_delta = abs_d
-                best_signed_delta = delta
-                best_axis = axis
+        mean_delta = sum(float(s[axis]) - trims[axis] for s in samples) / n
+        abs_d = abs(mean_delta)
+        if abs_d > best_abs_delta:
+            best_abs_delta = abs_d
+            best_signed_delta = mean_delta
+            best_axis = axis
 
     if best_abs_delta < min_deflection or best_axis < 0:
         raise RcCalibrationError(
