@@ -887,7 +887,7 @@ def _build_observation_layers(
                 "min_obstacle_height": voxel_min_z,
                 "max_obstacle_height": voxel_max_z,
                 "obstacle_max_range": 2.0,
-                "raytrace_max_range": 2.5,
+                "raytrace_max_range": 3.5,
                 "qos_profile": "sensor_data",
                 "reliability": "best_effort",
             }
