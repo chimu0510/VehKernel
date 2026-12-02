@@ -88,3 +88,14 @@ ros2 run vehkernel_calibrate vk_calibrate --transport ros2 --vehicle wheeltec-4w
 ```bash
 ros2 launch vehkernel_bringup navigation.launch.py vehicle:=wheeltec-4wd-diff
 ```
+
+## Live Preview and Post-Calibration Verification (`vk_verify`)
+
+To tune camera bracket pitch, inspect live floor inliers, check 2D LiDAR-to-RGB-D alignment, verify footprint boundaries, and export quantitative verification reports before or after L3 calibration, run `vk_verify` (Web UI or live terminal dashboard):
+
+```bash
+ros2 run vehkernel_calibrate vk_verify --web --vehicle wheeltec-4wd-diff --port 8765
+ros2 run vehkernel_calibrate vk_verify --cli --vehicle wheeltec-4wd-diff
+```
+
+See the [Sensor Extrinsic and Odometry Verification Guide](sensor-verification.md) for the full six-stage field procedure, acceptance thresholds, and report format.
