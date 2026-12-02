@@ -2,7 +2,7 @@
 
 **Status**: done. Issue: [#224](https://github.com/chimu0510/VehKernel/issues/224); tickets #225 to #231, hardware check recorded in #231.
 
-Until this spec is done, this file and its issue carry the same spec; update both in the same edit.
+This spec is done and no longer edited; later decisions live in the ADRs and the code, which win where they differ.
 
 ## Problem Statement
 

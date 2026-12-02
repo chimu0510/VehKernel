@@ -374,7 +374,7 @@ A TOML descriptor in `vehkernel_bringup` that maps one physical sensor model to 
 _Avoid_: sensor driver config
 
 **Localization Backend**:
-A TOML descriptor in `vehkernel_bringup` defining a global localization or SLAM algorithm (`slam_toolbox`, `amcl`, or `none`), the sensor classes and roles it consumes, its modes, and its launch parameters (ADR-0029). Every backend publishes `map` → `odom` and `/map`, never `odom` → `base_link`.
+A TOML descriptor in `vehkernel_bringup` defining a global localization or SLAM algorithm (`slam_toolbox`, `rtabmap`, `amcl`, or `none`), the sensor classes and roles it consumes, its modes, and its launch parameters (ADR-0029). Every backend publishes the map-frame transform to `odom` (either directly as `map` → `odom`, or via an intermediate odometry frame such as `map` → `icp_odom` → `odom`) and `/map`, never `odom` → `base_link`.
 
 ### Calibration
 

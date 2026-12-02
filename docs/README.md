@@ -74,7 +74,7 @@ Maintainer and AI coding agent workflow documents live under [`agents/`](agents/
 | `app/` | Entry points: firmware image and SITL executable |
 | `boards/` | Board definitions and board defconfigs |
 | `bootloader/` | The Vehkernel bootloader |
-| `bridge/` | ROS2 Bridge for the companion computer (ADR-0027, spec 0015): the colcon packages `vehkernel_msgs` and `vehkernel_bridge` |
+| `bridge/` | ROS2 packages for the companion computer (ADR-0027, ADR-0029, ADR-0030): `vehkernel_msgs`, `vehkernel_bridge`, `vehkernel_nav_behaviors`, `vehkernel_bringup`, and `vehkernel_calibrate` |
 | `cmake/` | Toolchain, Kconfig integration, generator invocation and the layering rules |
 | `core/` | Bus, work queues, parameter runtime and the types shared by modules and Links |
 | `docs/` | This documentation |
