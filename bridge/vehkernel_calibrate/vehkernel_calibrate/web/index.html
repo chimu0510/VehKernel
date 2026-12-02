@@ -40,10 +40,15 @@
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 10px;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
   }
   .title { font-size: 16px; font-weight: 700; }
-  .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .sub {
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
   .pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .pill {
     padding: 3px 8px;
@@ -52,6 +57,7 @@
     font-weight: 600;
     border: 1px solid var(--border);
     background: #101720;
+    font-variant-numeric: tabular-nums;
   }
   .pill.ok { border-color: var(--ok); color: var(--ok); }
   .pill.warn { border-color: var(--warn); color: var(--warn); }
@@ -84,10 +90,13 @@
     font-weight: 600;
     border: 1px solid var(--border);
     background: #121a24;
+    font-variant-numeric: tabular-nums;
   }
   .banner.ok { border-color: var(--ok); color: var(--ok); background: rgba(46, 204, 113, 0.10); }
   .banner.warn { border-color: var(--warn); color: var(--warn); background: rgba(241, 196, 15, 0.10); }
   .banner.err { border-color: var(--err); color: var(--err); background: rgba(255, 107, 107, 0.10); }
+  .global-banner { display: none; margin-bottom: 10px; }
+  .global-banner.show { display: block; }
   canvas {
     width: 100%;
     height: 250px;
@@ -96,10 +105,46 @@
     border-radius: 8px;
     display: block;
   }
-  canvas.square { height: 300px; }
+  canvas.square { height: 340px; }
+  .pitch-gauge {
+    position: relative;
+    height: 18px;
+    background: #0f1620;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .pitch-zone-opt {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 33.33%;
+    width: 33.33%;
+    background: rgba(46, 204, 113, 0.24);
+    border-left: 1px dashed rgba(46, 204, 113, 0.65);
+    border-right: 1px dashed rgba(46, 204, 113, 0.65);
+  }
+  .pitch-marker {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    width: 4px;
+    border-radius: 2px;
+    background: var(--text);
+    transform: translateX(-50%);
+    display: none;
+  }
+  .pitch-labels {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: -6px;
+    font-variant-numeric: tabular-nums;
+  }
   .metrics {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
     gap: 8px;
   }
   .metric {
@@ -109,7 +154,12 @@
     padding: 7px 9px;
   }
   .metric .k { color: var(--muted); font-size: 11px; }
-  .metric .v { font-size: 15px; font-weight: 700; margin-top: 2px; }
+  .metric .v {
+    font-size: 14px;
+    font-weight: 700;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
   .metric .v.ok { color: var(--ok); }
   .metric .v.warn { color: var(--warn); }
   .metric .v.err { color: var(--err); }
@@ -132,6 +182,7 @@
   button:hover:not(:disabled) { background: #2d425d; }
   button.primary { background: #1c6b44; border-color: var(--ok); }
   button.primary:hover:not(:disabled) { background: #238656; }
+  button.warn-btn { background: #4a3b14; border-color: var(--warn); color: var(--warn); }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
   label.chk {
     display: inline-flex;
@@ -194,17 +245,21 @@
     <div class="sub" id="profileInfo">Connecting...</div>
   </div>
   <div class="pills">
+    <span class="pill" id="pillConn">CONN</span>
     <span class="pill" id="pillCam">CAM</span>
     <span class="pill" id="pillLidar">LIDAR</span>
     <span class="pill" id="pillOdom">ODOM</span>
     <span class="pill" id="pillImu">IMU</span>
     <span class="pill" id="pillPerf">-- ms</span>
+    <button id="btnPoseSource" onclick="togglePoseSource()">Pose: Active /tf_static</button>
     <button id="btnFreeze" onclick="toggleFreeze()">Freeze</button>
     <button onclick="postAction('/api/profile/reload', {})">Reload Profile</button>
     <button class="primary" onclick="saveReport()">Save Report</button>
   </div>
 </header>
 
+<div id="tfMismatchBanner" class="banner warn global-banner"></div>
+<div id="errorBanner" class="banner err global-banner"></div>
 <div id="toast" class="banner"></div>
 
 <div class="grid">
@@ -215,7 +270,16 @@
       <span class="pill" id="pitchBadge">PITCH</span>
     </div>
     <div id="floorBanner" class="banner">Waiting for RGB-D point cloud...</div>
-    <canvas id="sideCanvas" width="600" height="250"></canvas>
+    <canvas id="sideCanvas"></canvas>
+    <div class="pitch-gauge" title="Optimal camera bracket pitch: 0° to +5° nose-down">
+      <div class="pitch-zone-opt"></div>
+      <div class="pitch-marker" id="pitchMarker"></div>
+    </div>
+    <div class="pitch-labels">
+      <span>-5&deg;</span>
+      <span>0&deg; (Optimal 0..+5&deg;) +5&deg;</span>
+      <span>+10&deg;</span>
+    </div>
     <div class="legend">
       <span><i class="dot" style="background:var(--cam)"></i>Current TF</span>
       <span><i class="dot" style="background:var(--solved)"></i>Solved Preview</span>
@@ -223,12 +287,13 @@
       <label class="chk"><input type="checkbox" id="chkSolvedFloor" checked>Show Solved</label>
     </div>
     <div class="metrics">
-      <div class="metric"><div class="k">Solved Pitch (0..+5°)</div><div class="v" id="mPitch">--</div></div>
+      <div class="metric"><div class="k">Solved Pitch (0..+5&deg;)</div><div class="v" id="mPitch">--</div></div>
       <div class="metric"><div class="k">Solved Roll</div><div class="v" id="mRoll">--</div></div>
       <div class="metric"><div class="k">Inliers (&ge;30%)</div><div class="v" id="mInlier">--</div></div>
       <div class="metric"><div class="k">RMS (&lt;15 mm)</div><div class="v" id="mRms">--</div></div>
       <div class="metric"><div class="k">Solved Cam Z</div><div class="v" id="mCamZ">--</div></div>
       <div class="metric"><div class="k">Cur Floor Z (&le;10mm)</div><div class="v" id="mCurFloorZ">--</div></div>
+      <div class="metric"><div class="k">Near / Far Floor Z</div><div class="v" id="mNearFarZ">--</div></div>
     </div>
     <div class="controls">
       <label class="chk"><input type="checkbox" id="chkUpdateZ" checked>Update camera Z from floor fit</label>
@@ -243,17 +308,19 @@
       <label class="chk">Range <input type="range" id="rangeSlider" min="1.2" max="4.0" step="0.2" value="2.4" style="width:80px"> <span id="rangeVal">2.4m</span></label>
     </div>
     <div id="yawBanner" class="banner">Waiting for LiDAR and RGB-D...</div>
-    <canvas id="topCanvas" class="square" width="600" height="300"></canvas>
+    <canvas id="topCanvas" class="square"></canvas>
     <div class="legend">
       <span><i class="dot" style="background:var(--foot)"></i>Footprint</span>
-      <span><i class="dot" style="background:var(--lidar)"></i>2D LiDAR</span>
-      <span><i class="dot" style="background:var(--cam)"></i>RGB-D Slice</span>
+      <span><i class="dot" style="background:var(--lidar)"></i>2D LiDAR + Target</span>
+      <span><i class="dot" style="background:var(--cam)"></i>RGB-D Slice + Target</span>
       <span><i class="dot" style="background:var(--solved)"></i>Solved Yaw</span>
       <label class="chk"><input type="checkbox" id="chkSolvedYaw" checked>Show Solved Yaw</label>
     </div>
     <div class="metrics">
+      <div class="metric"><div class="k">LiDAR / Cam Front X</div><div class="v" id="mFrontX">--</div></div>
       <div class="metric"><div class="k">Front dX (&le;15mm)</div><div class="v" id="mDx">--</div></div>
       <div class="metric"><div class="k">Target dY (&le;15mm)</div><div class="v" id="mDy">--</div></div>
+      <div class="metric"><div class="k">Target X / Y (L | C)</div><div class="v" id="mTargetXY">--</div></div>
       <div class="metric"><div class="k">Solved RGB-D Yaw</div><div class="v" id="mYaw">--</div></div>
       <div class="metric"><div class="k">Yaw Conf (&ge;25%)</div><div class="v" id="mYawConf">--</div></div>
       <div class="metric"><div class="k">Footprint F / R</div><div class="v" id="mFpFR">--</div></div>
@@ -301,11 +368,34 @@ const $ = (id) => document.getElementById(id);
 let latestState = null;
 let frozen = false;
 let pollInFlight = false;
+let lastPollOkMs = 0;
+let pollFailures = 0;
+
+function syncCanvasSize(cv) {
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const cssW = Math.max(1, Math.round(cv.clientWidth || 600));
+  const cssH = Math.max(1, Math.round(cv.clientHeight || 300));
+  const targetW = Math.round(cssW * dpr);
+  const targetH = Math.round(cssH * dpr);
+  if (cv.width !== targetW || cv.height !== targetH) {
+    cv.width = targetW;
+    cv.height = targetH;
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, W: cssW, H: cssH };
+}
 
 function toggleFreeze() {
   frozen = !frozen;
   $("btnFreeze").textContent = frozen ? "Resume" : "Freeze";
   $("btnFreeze").className = frozen ? "primary" : "";
+}
+
+async function togglePoseSource() {
+  const cur = (latestState && latestState.pose_source) ? latestState.pose_source : "live_tf";
+  const next = cur === "live_tf" ? "profile" : "live_tf";
+  await postAction("/api/pose_source", { pose_source: next });
 }
 
 function fmt(v, digits = 1, unit = "") {
@@ -384,10 +474,53 @@ function setAgePill(id, label, age) {
   }
 }
 
+function updateConnPill() {
+  const el = $("pillConn");
+  if (frozen) {
+    el.textContent = "FROZEN";
+    el.className = "pill warn";
+    return;
+  }
+  const ageMs = lastPollOkMs > 0 ? (Date.now() - lastPollOkMs) : Infinity;
+  if (pollFailures >= 3 || ageMs > 3000) {
+    el.textContent = "OFFLINE";
+    el.className = "pill err";
+  } else if (pollFailures > 0 || ageMs > 1200) {
+    el.textContent = "STALE";
+    el.className = "pill warn";
+  } else {
+    el.textContent = "LIVE";
+    el.className = "pill ok";
+  }
+}
+
+function clearanceClass(a, b) {
+  const vals = [a, b].filter((v) => v !== null && v !== undefined && !Number.isNaN(v));
+  if (vals.length === 0) return "";
+  if (vals.some((v) => v > 0.0)) return "err";
+  if (vals.some((v) => v >= -20.0 && v <= -10.0)) return "ok";
+  if (vals.some((v) => v > -10.0 && v <= 0.0)) return "warn";
+  return "";
+}
+
+function drawCrosshairMarker(ctx, px, py, color, radius = 6) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(px, py, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(px - radius - 4, py);
+  ctx.lineTo(px + radius + 4, py);
+  ctx.moveTo(px, py - radius - 4);
+  ctx.lineTo(px, py + radius + 4);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawSideView(state) {
-  const cv = $("sideCanvas");
-  const ctx = cv.getContext("2d");
-  const W = cv.width, H = cv.height;
+  const { ctx, W, H } = syncCanvasSize($("sideCanvas"));
   ctx.clearRect(0, 0, W, H);
 
   const xMin = 0.0, xMax = 2.4;
@@ -439,9 +572,7 @@ function drawSideView(state) {
 }
 
 function drawTopView(state) {
-  const cv = $("topCanvas");
-  const ctx = cv.getContext("2d");
-  const W = cv.width, H = cv.height;
+  const { ctx, W, H } = syncCanvasSize($("topCanvas"));
   ctx.clearRect(0, 0, W, H);
 
   const rangeM = parseFloat($("rangeSlider").value);
@@ -464,6 +595,24 @@ function drawTopView(state) {
   // Axes
   ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
+
+  // Front-plane (±0.15 m) and target-search (±0.45 m) corridors
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = "rgba(142, 160, 181, 0.28)";
+  for (const yOff of [-0.15, 0.15]) {
+    const [x0, y0] = toCanvas(0.35, yOff);
+    const [x1, y1] = toCanvas(rangeM, yOff);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  }
+  ctx.setLineDash([2, 5]);
+  ctx.strokeStyle = "rgba(142, 160, 181, 0.16)";
+  for (const yOff of [-0.45, 0.45]) {
+    const [x0, y0] = toCanvas(0.35, yOff);
+    const [x1, y1] = toCanvas(rangeM, yOff);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  }
+  ctx.restore();
 
   // Footprint polygon (yellow)
   const fp = state.align.footprint_xy || [];
@@ -501,14 +650,71 @@ function drawTopView(state) {
       ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
     }
   }
+
+  // Front-plane X markers across ±0.15 m band
+  const a = state.align;
+  ctx.save();
+  ctx.setLineDash([5, 3]);
+  ctx.lineWidth = 1.5;
+  if (a.lidar_front_x_m !== null && a.lidar_front_x_m !== undefined) {
+    ctx.strokeStyle = "rgba(255, 110, 90, 0.85)";
+    const [lx0, ly0] = toCanvas(a.lidar_front_x_m, 0.18);
+    const [lx1, ly1] = toCanvas(a.lidar_front_x_m, -0.18);
+    ctx.beginPath(); ctx.moveTo(lx0, ly0); ctx.lineTo(lx1, ly1); ctx.stroke();
+  }
+  if (a.cam_front_x_m !== null && a.cam_front_x_m !== undefined) {
+    ctx.strokeStyle = "rgba(86, 204, 242, 0.85)";
+    const [cx0, cy0] = toCanvas(a.cam_front_x_m, 0.18);
+    const [cx1, cy1] = toCanvas(a.cam_front_x_m, -0.18);
+    ctx.beginPath(); ctx.moveTo(cx0, cy0); ctx.lineTo(cx1, cy1); ctx.stroke();
+  }
+  ctx.restore();
+
+  // Target lock crosshairs (LiDAR red ring, Cam cyan ring)
+  if (Array.isArray(a.lidar_target_xy) && a.lidar_target_xy.length >= 2) {
+    const [tx, ty] = toCanvas(a.lidar_target_xy[0], a.lidar_target_xy[1]);
+    drawCrosshairMarker(ctx, tx, ty, "#ff6e5a", 7);
+  }
+  if (Array.isArray(a.cam_target_xy) && a.cam_target_xy.length >= 2) {
+    const [tx, ty] = toCanvas(a.cam_target_xy[0], a.cam_target_xy[1]);
+    drawCrosshairMarker(ctx, tx, ty, "#56ccf2", 5);
+  }
 }
 
 function render(state) {
   latestState = state;
   const p = state.profile;
+  const effSrc = state.effective_pose_source || state.pose_source || "profile";
   $("profileInfo").textContent =
-    `${p.vehicle} | base_height=${p.base_height_m}m | lidar=${JSON.stringify(p.front_lidar.xyz)} yaw=${p.front_lidar.rpy_deg[2]}° | cam=${JSON.stringify(p.front_camera.xyz)} rpy=${JSON.stringify(p.front_camera.rpy_deg)}°`;
+    `${p.vehicle} | pose=${effSrc} | base_height=${p.base_height_m}m | lidar=${JSON.stringify(p.front_lidar.xyz)} yaw=${p.front_lidar.rpy_deg[2]}° | cam=${JSON.stringify(p.front_camera.xyz)} rpy=${JSON.stringify(p.front_camera.rpy_deg)}°`;
 
+  const poseBtn = $("btnPoseSource");
+  const reqSrc = state.pose_source || "live_tf";
+  const tfAvail = state.live_tf && state.live_tf.available;
+  poseBtn.textContent = reqSrc === "live_tf"
+    ? (tfAvail ? "Pose: Active /tf_static" : "Pose: /tf_static (fallback)")
+    : "Pose: Disk Profile";
+  poseBtn.className = (reqSrc === "profile" && tfAvail && !state.live_tf.matches_profile) ? "warn-btn" : "";
+
+  const tfBanner = $("tfMismatchBanner");
+  if (state.live_tf && state.live_tf.available && !state.live_tf.matches_profile) {
+    const details = (state.live_tf.mismatch_details || []).join("; ");
+    tfBanner.textContent =
+      `TF MISMATCH: Active /tf_static differs from disk profile — restart navigation.launch.py to apply committed poses. (${details})`;
+    tfBanner.className = "banner warn global-banner show";
+  } else {
+    tfBanner.className = "banner warn global-banner";
+  }
+
+  const errBanner = $("errorBanner");
+  if (state.last_error) {
+    errBanner.textContent = "Analysis worker error: " + state.last_error;
+    errBanner.className = "banner err global-banner show";
+  } else {
+    errBanner.className = "banner err global-banner";
+  }
+
+  updateConnPill();
   setAgePill("pillCam", "CAM", state.ages_s.camera);
   setAgePill("pillLidar", "LIDAR", state.ages_s.lidar);
   setAgePill("pillOdom", "ODOM", state.ages_s.odom);
@@ -520,13 +726,38 @@ function render(state) {
   // Panel 1: Floor
   const f = state.floor;
   const fb = $("floorBanner");
-  fb.textContent = f.status_reason;
+  const curPitch = (effSrc === "live_tf" && state.live_tf && state.live_tf.front_camera)
+    ? state.live_tf.front_camera.rpy_deg[1]
+    : p.front_camera.rpy_deg[1];
+  if (f.ready) {
+    let hint = "";
+    if (f.pitch_zone === "OPTIMAL") {
+      hint = "Bracket in 0..+5° OPTIMAL zone — click Commit Tilt / Height.";
+    } else if (f.solved_pitch_deg !== null && f.solved_pitch_deg < 0) {
+      hint = "Bracket tilted UP (< 0°) — tilt nose-down toward 0..+5°, or Commit if fixed.";
+    } else {
+      hint = "Bracket tilted steep (> +5°) — tilt nose-up toward 0..+5°, or Commit if fixed.";
+    }
+    fb.textContent = `${f.status_reason} — ${hint} (solved ${fmt(f.solved_pitch_deg, 2, "°")} vs active ${fmt(curPitch, 2, "°")})`;
+  } else {
+    fb.textContent = f.status_reason;
+  }
   fb.className = "banner " + (f.ready ? "ok" : (f.has_data ? "warn" : "err"));
   $("btnCommitFloor").disabled = !f.ready;
 
   const pb = $("pitchBadge");
   pb.textContent = "PITCH: " + f.pitch_zone;
   pb.className = "pill " + (f.pitch_zone === "OPTIMAL" ? "ok" : (f.pitch_zone === "ACCEPTABLE" ? "warn" : "err"));
+
+  const pm = $("pitchMarker");
+  if (f.solved_pitch_deg !== null && f.solved_pitch_deg !== undefined && !Number.isNaN(f.solved_pitch_deg)) {
+    const pct = Math.max(0, Math.min(100, ((f.solved_pitch_deg + 5.0) / 15.0) * 100));
+    pm.style.left = pct.toFixed(1) + "%";
+    pm.style.display = "block";
+    pm.style.background = f.pitch_zone === "OPTIMAL" ? "var(--ok)" : (f.pitch_zone === "ACCEPTABLE" ? "var(--warn)" : "var(--err)");
+  } else {
+    pm.style.display = "none";
+  }
 
   $("mPitch").textContent = fmt(f.solved_pitch_deg, 2, "°");
   $("mPitch").className = "v " + (f.pitch_zone === "OPTIMAL" ? "ok" : (f.pitch_zone === "ACCEPTABLE" ? "warn" : "err"));
@@ -538,6 +769,10 @@ function render(state) {
   $("mCamZ").textContent = fmt(f.solved_camera_z_m, 4, " m");
   $("mCurFloorZ").textContent = fmt(f.current_floor_median_z_mm, 1, " mm");
   $("mCurFloorZ").className = "v " + (f.current_pass ? "ok" : "warn");
+  $("mNearFarZ").textContent = `${fmt(f.current_near_z_mm, 1)} / ${fmt(f.current_far_z_mm, 1)} mm`;
+  const nfOk = f.current_near_z_mm !== null && f.current_far_z_mm !== null &&
+    Math.abs(f.current_near_z_mm) <= 15.0 && Math.abs(f.current_far_z_mm) <= 15.0;
+  $("mNearFarZ").className = "v " + (f.current_near_z_mm === null ? "" : (nfOk ? "ok" : "warn"));
   drawSideView(state);
 
   // Panel 2: Alignment
@@ -547,15 +782,21 @@ function render(state) {
   yb.className = "banner " + (a.yaw_ready ? "ok" : "warn");
   $("btnCommitYaw").disabled = !a.yaw_ready;
 
+  $("mFrontX").textContent = `${fmt(a.lidar_front_x_m, 3)} / ${fmt(a.cam_front_x_m, 3)} m`;
   $("mDx").textContent = fmt(a.delta_x_mm, 1, " mm");
   $("mDx").className = "v " + (a.delta_x_mm === null ? "" : (a.front_pass ? "ok" : "err"));
   $("mDy").textContent = fmt(a.delta_y_mm, 1, " mm");
   $("mDy").className = "v " + (a.delta_y_mm === null ? "" : (a.lateral_pass ? "ok" : "err"));
+  const lt = Array.isArray(a.lidar_target_xy) ? `(${fmt(a.lidar_target_xy[0], 2)},${fmt(a.lidar_target_xy[1], 2)})` : "--";
+  const ct = Array.isArray(a.cam_target_xy) ? `(${fmt(a.cam_target_xy[0], 2)},${fmt(a.cam_target_xy[1], 2)})` : "--";
+  $("mTargetXY").textContent = `${lt} | ${ct}`;
   $("mYaw").textContent = fmt(a.solved_yaw_deg, 2, "°");
   $("mYawConf").textContent = a.yaw_confidence !== null ? fmt(a.yaw_confidence * 100, 0, "%") : "--";
   const fp = a.footprint_clearance_mm || {};
   $("mFpFR").textContent = `${fmt(fp.front, 0)} / ${fmt(fp.rear, 0)} mm`;
+  $("mFpFR").className = "v " + clearanceClass(fp.front, fp.rear);
   $("mFpLR").textContent = `${fmt(fp.left, 0)} / ${fmt(fp.right, 0)} mm`;
+  $("mFpLR").className = "v " + clearanceClass(fp.left, fp.right);
   drawTopView(state);
 
   // Panel 3: Motion & LiDAR Cal
@@ -591,15 +832,25 @@ function render(state) {
 }
 
 async function pollState() {
-  if (pollInFlight || frozen) return;
+  if (pollInFlight || frozen) {
+    updateConnPill();
+    return;
+  }
   pollInFlight = true;
   try {
     const res = await fetch("/api/state", { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
+      pollFailures = 0;
+      lastPollOkMs = Date.now();
       if (!frozen) render(data);
+    } else {
+      pollFailures += 1;
+      updateConnPill();
     }
   } catch (_) {
+    pollFailures += 1;
+    updateConnPill();
   } finally {
     pollInFlight = false;
   }
@@ -613,6 +864,12 @@ async function pollLoop() {
 $("rangeSlider").addEventListener("input", () => { if (latestState) drawTopView(latestState); });
 $("chkSolvedFloor").addEventListener("change", () => { if (latestState) drawSideView(latestState); });
 $("chkSolvedYaw").addEventListener("change", () => { if (latestState) drawTopView(latestState); });
+window.addEventListener("resize", () => {
+  if (latestState) {
+    drawSideView(latestState);
+    drawTopView(latestState);
+  }
+});
 
 pollLoop();
 </script>

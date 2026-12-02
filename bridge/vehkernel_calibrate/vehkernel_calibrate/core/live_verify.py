@@ -21,7 +21,6 @@ from .math_extrinsics import (
     DEFAULT_LIDAR_MIN_GYRO_DELTA_DEG,
     DEFAULT_LIDAR_MIN_TRANSLATION_M,
     DEFAULT_RGBD_INLIER_DIST_M,
-    DEFAULT_RGBD_MAX_DEPTH_M,
     DEFAULT_RGBD_MAX_POINTS,
     DEFAULT_RGBD_MAX_RMS_M,
     DEFAULT_RGBD_MIN_DEPTH_M,
@@ -34,6 +33,7 @@ from .math_extrinsics import (
     Point2D,
     _build_occupancy_lookup,
     _filter_and_subsample_floor_points,
+    _fit_plane_tls,
     _ransac_floor_plane,
     _roll_pitch_from_normal,
     _rotate_rpy_deg,
@@ -198,7 +198,7 @@ def analyze_floor_frame(
     base_height_m: float,
     gravity_body: Vector3 = (0.0, 0.0, -9.80665),
     min_depth_m: float = DEFAULT_RGBD_MIN_DEPTH_M,
-    max_depth_m: float = DEFAULT_RGBD_MAX_DEPTH_M,
+    max_depth_m: float = 2.2,
     max_points: int = DEFAULT_RGBD_MAX_POINTS,
     ransac_iterations: int = DEFAULT_RGBD_RANSAC_ITERS,
     inlier_dist_m: float = DEFAULT_RGBD_INLIER_DIST_M,
@@ -232,9 +232,9 @@ def analyze_floor_frame(
             side_points_solved=[],
         )
 
-    eff_max_points = min(max_points, 700) if fast_preview else max_points
-    eff_iters = min(ransac_iterations, 45) if fast_preview else ransac_iterations
-    plot_cap = 1500 if fast_preview else 4000
+    eff_max_points = min(max_points, 1000) if fast_preview else max_points
+    eff_iters = min(ransac_iterations, 140) if fast_preview else ransac_iterations
+    plot_cap = 2400 if fast_preview else 4000
 
     # 1. Evaluate current TF in base_footprint (floor should sit at z = 0).
     stride = max(1, len(optical_points) // plot_cap) if len(optical_points) > plot_cap else 1
@@ -271,13 +271,26 @@ def analyze_floor_frame(
         current_pass = False
 
     # 2. Run RANSAC floor plane fit on lower optical half (same pipeline as calibration).
-    link_pts = _filter_and_subsample_floor_points(
-        optical_points,
-        min_depth_m=min_depth_m,
-        max_depth_m=max_depth_m,
-        max_points=eff_max_points,
-        lower_region_only=True,
-    )
+    # Avoid pre_stride loss on already-subsampled clouds (<= 12000 pts) before depth/region filtering.
+    if len(optical_points) <= 12000:
+        link_pts: list[Vector3] = []
+        for x, y, z in optical_points:
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                continue
+            if z < min_depth_m or z > max_depth_m or y <= 0.0:
+                continue
+            link_pts.append(optical_to_camera_link((x, y, z)))
+        if len(link_pts) > eff_max_points:
+            pt_stride = max(1, len(link_pts) // eff_max_points)
+            link_pts = link_pts[::pt_stride][:eff_max_points]
+    else:
+        link_pts = _filter_and_subsample_floor_points(
+            optical_points,
+            min_depth_m=min_depth_m,
+            max_depth_m=max_depth_m,
+            max_points=eff_max_points,
+            lower_region_only=True,
+        )
     g_norm = _vec_norm(gravity_body)
     up_body = (
         (-gravity_body[0] / g_norm, -gravity_body[1] / g_norm, -gravity_body[2] / g_norm)
@@ -303,6 +316,28 @@ def analyze_floor_frame(
             inlier_dist_m=inlier_dist_m,
             seed=seed,
         )
+        # If clutter in the upper half of the lower region caused RANSAC to miss the floor,
+        # run a fast ground-biased second pass on the lowest-Z half and score against all points.
+        if ratio < min_inlier_ratio and len(link_pts) >= 40:
+            low_pts = sorted(link_pts, key=lambda p: p[2])[: max(30, len(link_pts) // 2)]
+            try:
+                n2, d2, _, _, _ = _ransac_floor_plane(
+                    low_pts,
+                    iterations=max(60, eff_iters // 2),
+                    inlier_dist_m=inlier_dist_m,
+                    seed=seed + 1,
+                )
+                inliers2 = [
+                    p
+                    for p in link_pts
+                    if abs(n2[0] * p[0] + n2[1] * p[1] + n2[2] * p[2] + d2) <= inlier_dist_m
+                ]
+                if len(inliers2) > inlier_cnt and len(inliers2) >= 6:
+                    normal, d, rms = _fit_plane_tls(inliers2)
+                    inlier_cnt = len(inliers2)
+                    ratio = inlier_cnt / len(link_pts)
+            except CalibrationMathError:
+                pass
         inlier_ratio = ratio
         inlier_count = inlier_cnt
         rms_mm = rms * 1000.0
@@ -370,10 +405,18 @@ def analyze_floor_frame(
 
 
 class TemporalFloorFilter:
-    """Rolling-median smoother for live FloorPreview metrics to eliminate frame jitter."""
+    """Rolling-median smoother with grace-window hysteresis for live FloorPreview metrics."""
 
-    def __init__(self, window: int = 5) -> None:
+    def __init__(
+        self,
+        window: int = 5,
+        *,
+        grace_frames: int = 3,
+        ready_lock_frames: int = 1,
+    ) -> None:
         self._window = max(1, window)
+        self._grace_frames = max(1, grace_frames)
+        self._ready_lock_frames = max(1, ready_lock_frames)
         self._roll: deque[float] = deque(maxlen=self._window)
         self._pitch: deque[float] = deque(maxlen=self._window)
         self._height_fp: deque[float] = deque(maxlen=self._window)
@@ -383,6 +426,16 @@ class TemporalFloorFilter:
         self._cur_med_z: deque[float] = deque(maxlen=self._window)
         self._cur_near_z: deque[float] = deque(maxlen=self._window)
         self._cur_far_z: deque[float] = deque(maxlen=self._window)
+        self._solved_miss = 0
+        self._cur_miss = 0
+        self._near_miss = 0
+        self._far_miss = 0
+        self._ready_streak = 0
+        self._unready_streak = 0
+        self._latched_ready = False
+        self._last_ready_reason = ""
+        self._last_side_points_solved: list[list[float]] = []
+        self._last_cur_has_enough = False
 
     def reset(self) -> None:
         for buf in (
@@ -397,33 +450,101 @@ class TemporalFloorFilter:
             self._cur_far_z,
         ):
             buf.clear()
+        self._solved_miss = 0
+        self._cur_miss = 0
+        self._near_miss = 0
+        self._far_miss = 0
+        self._ready_streak = 0
+        self._unready_streak = 0
+        self._latched_ready = False
+        self._last_ready_reason = ""
+        self._last_side_points_solved = []
+        self._last_cur_has_enough = False
+
+    def _clear_solved_buffers(self) -> None:
+        self._roll.clear()
+        self._pitch.clear()
+        self._height_fp.clear()
+        self._cam_z.clear()
+        self._rms.clear()
+        self._last_side_points_solved = []
+        self._latched_ready = False
 
     def update(self, raw: FloorPreview) -> FloorPreview:
         if not raw.has_data:
+            self._solved_miss += 1
+            self._cur_miss += 1
+            self._near_miss += 1
+            self._far_miss += 1
+            self._ready_streak = 0
+            self._unready_streak += 1
+            if self._solved_miss >= self._grace_frames:
+                self._clear_solved_buffers()
+                self._inlier.clear()
+            if self._cur_miss >= self._grace_frames:
+                self._cur_med_z.clear()
+                self._last_cur_has_enough = False
+            if self._near_miss >= self._grace_frames:
+                self._cur_near_z.clear()
+            if self._far_miss >= self._grace_frames:
+                self._cur_far_z.clear()
             return raw
+
         self._inlier.append(raw.inlier_ratio)
-        if raw.rms_mm is not None:
-            self._rms.append(raw.rms_mm)
         if raw.solved_roll_deg is not None and raw.solved_pitch_deg is not None:
+            self._solved_miss = 0
             self._roll.append(raw.solved_roll_deg)
             self._pitch.append(raw.solved_pitch_deg)
             if raw.solved_height_above_footprint_m is not None:
                 self._height_fp.append(raw.solved_height_above_footprint_m)
             if raw.solved_camera_z_m is not None:
                 self._cam_z.append(raw.solved_camera_z_m)
+            if raw.rms_mm is not None:
+                self._rms.append(raw.rms_mm)
         else:
-            # Clear stale solved estimates when floor is lost.
-            self._roll.clear()
-            self._pitch.clear()
-            self._height_fp.clear()
-            self._cam_z.clear()
+            self._solved_miss += 1
+            if self._solved_miss >= self._grace_frames:
+                self._clear_solved_buffers()
+
+        if raw.ready:
+            self._ready_streak += 1
+            self._unready_streak = 0
+            self._last_ready_reason = raw.status_reason
+            if raw.side_points_solved:
+                self._last_side_points_solved = raw.side_points_solved
+            if self._ready_streak >= self._ready_lock_frames:
+                self._latched_ready = True
+        else:
+            self._ready_streak = 0
+            self._unready_streak += 1
+            if self._unready_streak >= self._grace_frames:
+                self._latched_ready = False
 
         if raw.current_floor_median_z_mm is not None:
+            self._cur_miss = 0
             self._cur_med_z.append(raw.current_floor_median_z_mm)
+            self._last_cur_has_enough = raw.current_floor_count >= 25
+        else:
+            self._cur_miss += 1
+            if self._cur_miss >= self._grace_frames:
+                self._cur_med_z.clear()
+                self._last_cur_has_enough = False
+
         if raw.current_near_z_mm is not None:
+            self._near_miss = 0
             self._cur_near_z.append(raw.current_near_z_mm)
+        else:
+            self._near_miss += 1
+            if self._near_miss >= self._grace_frames:
+                self._cur_near_z.clear()
+
         if raw.current_far_z_mm is not None:
+            self._far_miss = 0
             self._cur_far_z.append(raw.current_far_z_mm)
+        else:
+            self._far_miss += 1
+            if self._far_miss >= self._grace_frames:
+                self._cur_far_z.clear()
 
         sm_pitch = round(_median(self._pitch), 2) if self._pitch else None
         sm_roll = round(_median(self._roll), 2) if self._roll else None
@@ -431,14 +552,31 @@ class TemporalFloorFilter:
         sm_cam_z = round(_median(self._cam_z), 4) if self._cam_z else None
         sm_inlier = round(_median(self._inlier), 4) if self._inlier else raw.inlier_ratio
         sm_rms = round(_median(self._rms), 1) if self._rms else raw.rms_mm
-        sm_cur_med = round(_median(self._cur_med_z), 1) if self._cur_med_z else raw.current_floor_median_z_mm
-        sm_cur_near = round(_median(self._cur_near_z), 1) if self._cur_near_z else raw.current_near_z_mm
-        sm_cur_far = round(_median(self._cur_far_z), 1) if self._cur_far_z else raw.current_far_z_mm
+        sm_cur_med = round(_median(self._cur_med_z), 1) if self._cur_med_z else None
+        sm_cur_near = round(_median(self._cur_near_z), 1) if self._cur_near_z else None
+        sm_cur_far = round(_median(self._cur_far_z), 1) if self._cur_far_z else None
+
+        eff_ready = bool(self._latched_ready and sm_pitch is not None)
+        eff_reason = (
+            self._last_ready_reason
+            if (eff_ready and not raw.ready and self._last_ready_reason)
+            else raw.status_reason
+        )
+        eff_side_solved = (
+            raw.side_points_solved
+            if raw.ready
+            else (self._last_side_points_solved if eff_ready else [])
+        )
+        cur_has_enough = (
+            raw.current_floor_count >= 25
+            if raw.current_floor_median_z_mm is not None
+            else (self._last_cur_has_enough and self._cur_miss < self._grace_frames)
+        )
 
         return FloorPreview(
             has_data=raw.has_data,
-            ready=raw.ready,
-            status_reason=raw.status_reason,
+            ready=eff_ready,
+            status_reason=eff_reason,
             pitch_zone=_classify_pitch_zone(sm_pitch),
             point_count=raw.point_count,
             inlier_count=raw.inlier_count,
@@ -456,10 +594,10 @@ class TemporalFloorFilter:
             current_pass=bool(
                 sm_cur_med is not None
                 and abs(sm_cur_med) <= FLOOR_MEAN_PASS_MM
-                and raw.current_floor_count >= 25
+                and cur_has_enough
             ),
             side_points_current=raw.side_points_current,
-            side_points_solved=raw.side_points_solved,
+            side_points_solved=eff_side_solved,
         )
 
 
@@ -494,6 +632,51 @@ class AlignmentPreview:
         return asdict(self)
 
 
+def _nearest_spatial_cluster(
+    pts: Sequence[Point2D],
+    *,
+    min_x: float,
+    max_x: float,
+    half_y: float,
+    depth_band: float,
+    cluster_radius_m: float = 0.12,
+    max_lateral_span_m: float = 0.30,
+) -> list[Point2D]:
+    """Finds the closest-in-X spatial cluster of >=2 proximate points, rejecting isolated speckles."""
+    cand = sorted((x, y) for x, y in pts if min_x <= x <= max_x and abs(y) <= half_y)
+    n = len(cand)
+    if n < 2:
+        return []
+    anchor: Point2D | None = None
+    for i in range(n):
+        px, py = cand[i]
+        has_neighbor = False
+        for j in range(i - 1, -1, -1):
+            if px - cand[j][0] > cluster_radius_m:
+                break
+            if math.hypot(px - cand[j][0], py - cand[j][1]) <= cluster_radius_m:
+                has_neighbor = True
+                break
+        if not has_neighbor:
+            for j in range(i + 1, n):
+                if cand[j][0] - px > cluster_radius_m:
+                    break
+                if math.hypot(cand[j][0] - px, cand[j][1] - py) <= cluster_radius_m:
+                    has_neighbor = True
+                    break
+        if has_neighbor:
+            anchor = (px, py)
+            break
+    if anchor is None:
+        return []
+    ax, ay = anchor
+    return [
+        p
+        for p in cand
+        if ax - 0.02 <= p[0] <= ax + depth_band and abs(p[1] - ay) <= max_lateral_span_m
+    ]
+
+
 def _nearest_front_x(
     pts: Sequence[Point2D],
     *,
@@ -501,13 +684,18 @@ def _nearest_front_x(
     min_x: float = 0.35,
     max_x: float = 2.5,
 ) -> float | None:
-    xs = sorted(x for x, y in pts if min_x <= x <= max_x and abs(y) <= half_y)
-    if len(xs) < 4:
+    cluster = _nearest_spatial_cluster(
+        pts,
+        min_x=min_x,
+        max_x=max_x,
+        half_y=half_y,
+        depth_band=0.10,
+        cluster_radius_m=0.12,
+        max_lateral_span_m=half_y * 2.0,
+    )
+    if len(cluster) < 2:
         return None
-    # Anchor on 10th percentile instead of min() so a single depth speckle never drags the band.
-    anchor = xs[len(xs) // 10]
-    near_band = [x for x in xs if anchor - 0.02 <= x <= anchor + 0.10]
-    return _median(near_band) if len(near_band) >= 3 else _median(xs[: max(3, len(xs) // 3)])
+    return _median([p[0] for p in cluster])
 
 
 def _nearest_foreground_centroid(
@@ -518,15 +706,57 @@ def _nearest_foreground_centroid(
     half_y: float = 0.45,
     depth_band: float = 0.12,
 ) -> tuple[float, float] | None:
-    cand = sorted((x, y) for x, y in pts if min_x <= x <= max_x and abs(y) <= half_y)
-    if len(cand) < 4:
-        return None
-    # Outlier-robust 10th-percentile X anchor.
-    anchor_x = cand[len(cand) // 10][0]
-    cluster = [p for p in cand if anchor_x - 0.02 <= p[0] <= anchor_x + depth_band]
-    if len(cluster) < 3:
+    cluster = _nearest_spatial_cluster(
+        pts,
+        min_x=min_x,
+        max_x=max_x,
+        half_y=half_y,
+        depth_band=depth_band,
+        cluster_radius_m=0.12,
+        max_lateral_span_m=0.30,
+    )
+    if len(cluster) < 2:
         return None
     return (_median([p[0] for p in cluster]), _median([p[1] for p in cluster]))
+
+
+def _robust_axis_edge(
+    pts_side: list[Point2D],
+    *,
+    axis: int,
+    find_min: bool,
+    cluster_radius_m: float = 0.06,
+    band_m: float = 0.05,
+) -> float | None:
+    """Returns the median of the nearest >=2-point spatial cluster along `axis`."""
+    if len(pts_side) < 2:
+        return None
+    ordered = sorted(pts_side, key=lambda p: p[axis], reverse=not find_min)
+    n = len(ordered)
+    anchor_val: float | None = None
+    for i in range(n):
+        p0 = ordered[i]
+        has_neighbor = False
+        for j in range(i - 1, -1, -1):
+            if abs(p0[axis] - ordered[j][axis]) > cluster_radius_m:
+                break
+            if math.hypot(p0[0] - ordered[j][0], p0[1] - ordered[j][1]) <= cluster_radius_m:
+                has_neighbor = True
+                break
+        if not has_neighbor:
+            for j in range(i + 1, n):
+                if abs(ordered[j][axis] - p0[axis]) > cluster_radius_m:
+                    break
+                if math.hypot(ordered[j][0] - p0[0], ordered[j][1] - p0[1]) <= cluster_radius_m:
+                    has_neighbor = True
+                    break
+        if has_neighbor:
+            anchor_val = p0[axis]
+            break
+    if anchor_val is None:
+        return None
+    band = [p[axis] for p in ordered if abs(p[axis] - anchor_val) <= band_m]
+    return _median(band) if band else anchor_val
 
 
 def _compute_footprint_clearances_mm(
@@ -540,22 +770,21 @@ def _compute_footprint_clearances_mm(
     x_min, x_max = min(xs_poly), max(xs_poly)
     y_min, y_max = min(ys_poly), max(ys_poly)
 
-    front_xs = sorted(x for x, y in lidar_pts if x > 0.0 and abs(y) <= y_max)
-    rear_xs = sorted(x for x, y in lidar_pts if x < 0.0 and abs(y) <= y_max)
-    left_ys = sorted(y for x, y in lidar_pts if y > 0.0 and x_min <= x <= x_max)
-    right_ys = sorted(y for x, y in lidar_pts if y < 0.0 and x_min <= x <= x_max)
+    front_pts = [(x, y) for x, y in lidar_pts if x > 0.0 and y_min <= y <= y_max]
+    rear_pts = [(x, y) for x, y in lidar_pts if x < 0.0 and y_min <= y <= y_max]
+    left_pts = [(x, y) for x, y in lidar_pts if y > 0.0 and x_min <= x <= x_max]
+    right_pts = [(x, y) for x, y in lidar_pts if y < 0.0 and x_min <= x <= x_max]
 
-    def _robust_min(vals: list[float]) -> float:
-        return vals[min(1, len(vals) - 1)]
-
-    def _robust_max(vals: list[float]) -> float:
-        return vals[max(0, len(vals) - 2)]
+    front_x = _robust_axis_edge(front_pts, axis=0, find_min=True)
+    rear_x = _robust_axis_edge(rear_pts, axis=0, find_min=False)
+    left_y = _robust_axis_edge(left_pts, axis=1, find_min=True)
+    right_y = _robust_axis_edge(right_pts, axis=1, find_min=False)
 
     return {
-        "front": round((_robust_min(front_xs) - x_max) * 1000.0, 1) if front_xs else None,
-        "rear": round((x_min - _robust_max(rear_xs)) * 1000.0, 1) if rear_xs else None,
-        "left": round((_robust_min(left_ys) - y_max) * 1000.0, 1) if left_ys else None,
-        "right": round((y_min - _robust_max(right_ys)) * 1000.0, 1) if right_ys else None,
+        "front": round((front_x - x_max) * 1000.0, 1) if front_x is not None else None,
+        "rear": round((x_min - rear_x) * 1000.0, 1) if rear_x is not None else None,
+        "left": round((left_y - y_max) * 1000.0, 1) if left_y is not None else None,
+        "right": round((y_min - right_y) * 1000.0, 1) if right_y is not None else None,
     }
 
 
@@ -565,6 +794,7 @@ def _fast_yaw_preview(
     camera_xy_m: Point2D,
     *,
     search_deg: float = 20.0,
+    center_deg: float = 0.0,
 ) -> tuple[float, float]:
     """Fast coarse-to-fine 1D yaw preview (~10 ms in pure Python) using tie centroids."""
     pts = leveled_slice_2d
@@ -575,12 +805,12 @@ def _fast_yaw_preview(
     coarse_res = 0.06
     coarse_cells = _build_occupancy_lookup(lidar_pts, resolution_m=coarse_res)
     inv_c = 1.0 / coarse_res
-    best_cands: list[float] = [0.0]
+    best_cands: list[float] = [center_deg]
     best_score = -1.0
     n_pts = len(pts)
     n_steps = int(round(2.0 * search_deg))
     for k in range(n_steps + 1):
-        cand_deg = -search_deg + k * 1.0
+        cand_deg = center_deg - search_deg + k * 1.0
         rad = math.radians(cand_deg)
         c, s = math.cos(rad), math.sin(rad)
         hits = 0
@@ -650,7 +880,7 @@ def analyze_lidar_camera_alignment(
     cam_slice_pts: list[Point2D] = []
     leveled_slice_pts: list[Point2D] = []
     if has_camera:
-        cap = 1600 if fast_preview else 4000
+        cap = 3200 if fast_preview else 4000
         stride = max(1, len(optical_points) // cap) if len(optical_points) > cap else 1
         c_y = math.cos(math.radians(camera_rpy_deg[2]))
         s_y = math.sin(math.radians(camera_rpy_deg[2]))
@@ -706,6 +936,7 @@ def analyze_lidar_camera_alignment(
                     lidar_pts,
                     leveled_slice_pts,
                     (camera_xyz[0], camera_xyz[1]),
+                    center_deg=camera_rpy_deg[2],
                 )
                 if yaw_conf >= DEFAULT_RGBD_YAW_MIN_CONFIDENCE and len(leveled_slice_pts) >= 20:
                     yaw_ready = True
@@ -781,67 +1012,182 @@ def analyze_lidar_camera_alignment(
 
 
 class TemporalAlignFilter:
-    """Rolling-median smoother for live AlignmentPreview metrics."""
+    """Rolling-median smoother with grace-window hysteresis for live AlignmentPreview metrics."""
 
-    def __init__(self, window: int = 5) -> None:
+    def __init__(
+        self,
+        window: int = 5,
+        *,
+        grace_frames: int = 3,
+        yaw_lock_frames: int = 1,
+    ) -> None:
         self._window = max(1, window)
+        self._grace_frames = max(1, grace_frames)
+        self._yaw_lock_frames = max(1, yaw_lock_frames)
         self._lidar_x: deque[float] = deque(maxlen=self._window)
         self._cam_x: deque[float] = deque(maxlen=self._window)
         self._dx: deque[float] = deque(maxlen=self._window)
         self._dy: deque[float] = deque(maxlen=self._window)
+        self._lidar_tx: deque[float] = deque(maxlen=self._window)
+        self._lidar_ty: deque[float] = deque(maxlen=self._window)
+        self._cam_tx: deque[float] = deque(maxlen=self._window)
+        self._cam_ty: deque[float] = deque(maxlen=self._window)
         self._yaw: deque[float] = deque(maxlen=self._window)
         self._conf: deque[float] = deque(maxlen=self._window)
         self._fp: dict[str, deque[float]] = {
             k: deque(maxlen=self._window) for k in ("front", "rear", "left", "right")
         }
+        self._miss: dict[str, int] = {
+            "lidar_x": 0,
+            "cam_x": 0,
+            "dx": 0,
+            "dy": 0,
+            "lidar_t": 0,
+            "cam_t": 0,
+            "yaw": 0,
+            "conf": 0,
+            "front": 0,
+            "rear": 0,
+            "left": 0,
+            "right": 0,
+        }
+        self._yaw_ready_streak = 0
+        self._yaw_unready_streak = 0
+        self._latched_yaw_ready = False
+        self._last_yaw_ready_reason = ""
 
     def reset(self) -> None:
-        for buf in (self._lidar_x, self._cam_x, self._dx, self._dy, self._yaw, self._conf):
+        for buf in (
+            self._lidar_x,
+            self._cam_x,
+            self._dx,
+            self._dy,
+            self._lidar_tx,
+            self._lidar_ty,
+            self._cam_tx,
+            self._cam_ty,
+            self._yaw,
+            self._conf,
+        ):
             buf.clear()
         for buf in self._fp.values():
             buf.clear()
+        for k in self._miss:
+            self._miss[k] = 0
+        self._yaw_ready_streak = 0
+        self._yaw_unready_streak = 0
+        self._latched_yaw_ready = False
+        self._last_yaw_ready_reason = ""
+
+    def _update_scalar(self, buf: deque[float], key: str, val: float | None) -> None:
+        if val is not None:
+            self._miss[key] = 0
+            buf.append(val)
+        else:
+            self._miss[key] += 1
+            if self._miss[key] >= self._grace_frames:
+                buf.clear()
 
     def update(self, raw: AlignmentPreview) -> AlignmentPreview:
-        if raw.lidar_front_x_m is not None:
-            self._lidar_x.append(raw.lidar_front_x_m)
-        if raw.cam_front_x_m is not None:
-            self._cam_x.append(raw.cam_front_x_m)
-        if raw.delta_x_mm is not None:
-            self._dx.append(raw.delta_x_mm)
-        if raw.delta_y_mm is not None:
-            self._dy.append(raw.delta_y_mm)
-        if raw.solved_yaw_deg is not None:
-            self._yaw.append(raw.solved_yaw_deg)
-        if raw.yaw_confidence is not None:
-            self._conf.append(raw.yaw_confidence)
-        for k, buf in self._fp.items():
-            v = raw.footprint_clearance_mm.get(k)
-            if v is not None:
-                buf.append(v)
+        self._update_scalar(self._lidar_x, "lidar_x", raw.lidar_front_x_m)
+        self._update_scalar(self._cam_x, "cam_x", raw.cam_front_x_m)
+        self._update_scalar(self._dx, "dx", raw.delta_x_mm)
+        self._update_scalar(self._dy, "dy", raw.delta_y_mm)
+        self._update_scalar(self._conf, "conf", raw.yaw_confidence)
 
-        sm_dx = round(_median(self._dx), 1) if self._dx else raw.delta_x_mm
-        sm_dy = round(_median(self._dy), 1) if self._dy else raw.delta_y_mm
-        sm_yaw = round(_median(self._yaw), 2) if self._yaw else raw.solved_yaw_deg
-        sm_conf = round(_median(self._conf), 3) if self._conf else raw.yaw_confidence
+        if raw.lidar_target_xy is not None and len(raw.lidar_target_xy) >= 2:
+            self._miss["lidar_t"] = 0
+            self._lidar_tx.append(raw.lidar_target_xy[0])
+            self._lidar_ty.append(raw.lidar_target_xy[1])
+        else:
+            self._miss["lidar_t"] += 1
+            if self._miss["lidar_t"] >= self._grace_frames:
+                self._lidar_tx.clear()
+                self._lidar_ty.clear()
+
+        if raw.cam_target_xy is not None and len(raw.cam_target_xy) >= 2:
+            self._miss["cam_t"] = 0
+            self._cam_tx.append(raw.cam_target_xy[0])
+            self._cam_ty.append(raw.cam_target_xy[1])
+        else:
+            self._miss["cam_t"] += 1
+            if self._miss["cam_t"] >= self._grace_frames:
+                self._cam_tx.clear()
+                self._cam_ty.clear()
+
+        # Only push solved_yaw_deg when yaw_ready (or confidence meets threshold) so low-confidence
+        # garbage frames never poison the rolling median.
+        yaw_valid = (
+            raw.solved_yaw_deg is not None
+            and (
+                raw.yaw_ready
+                or (raw.yaw_confidence is not None and raw.yaw_confidence >= DEFAULT_RGBD_YAW_MIN_CONFIDENCE)
+            )
+        )
+        if yaw_valid and raw.solved_yaw_deg is not None:
+            self._miss["yaw"] = 0
+            self._yaw.append(raw.solved_yaw_deg)
+        else:
+            self._miss["yaw"] += 1
+            if self._miss["yaw"] >= self._grace_frames:
+                self._yaw.clear()
+
+        if raw.yaw_ready:
+            self._yaw_ready_streak += 1
+            self._yaw_unready_streak = 0
+            self._last_yaw_ready_reason = raw.yaw_reason
+            if self._yaw_ready_streak >= self._yaw_lock_frames:
+                self._latched_yaw_ready = True
+        else:
+            self._yaw_ready_streak = 0
+            self._yaw_unready_streak += 1
+            if self._yaw_unready_streak >= self._grace_frames:
+                self._latched_yaw_ready = False
+
+        for k, buf in self._fp.items():
+            self._update_scalar(buf, k, raw.footprint_clearance_mm.get(k))
+
+        sm_lidar_x = round(_median(self._lidar_x), 4) if self._lidar_x else None
+        sm_cam_x = round(_median(self._cam_x), 4) if self._cam_x else None
+        sm_dx = round(_median(self._dx), 1) if self._dx else None
+        sm_dy = round(_median(self._dy), 1) if self._dy else None
+        sm_lidar_target = (
+            [round(_median(self._lidar_tx), 4), round(_median(self._lidar_ty), 4)]
+            if self._lidar_tx and self._lidar_ty
+            else None
+        )
+        sm_cam_target = (
+            [round(_median(self._cam_tx), 4), round(_median(self._cam_ty), 4)]
+            if self._cam_tx and self._cam_ty
+            else None
+        )
+        sm_yaw = round(_median(self._yaw), 2) if self._yaw else None
+        sm_conf = round(_median(self._conf), 3) if self._conf else None
         sm_fp = {
-            k: (round(_median(buf), 1) if buf else raw.footprint_clearance_mm.get(k))
+            k: (round(_median(buf), 1) if buf else None)
             for k, buf in self._fp.items()
         }
+        eff_yaw_ready = bool(self._latched_yaw_ready and sm_yaw is not None)
+        eff_yaw_reason = (
+            self._last_yaw_ready_reason
+            if (eff_yaw_ready and not raw.yaw_ready and self._last_yaw_ready_reason)
+            else raw.yaw_reason
+        )
 
         return AlignmentPreview(
             has_lidar=raw.has_lidar,
             has_camera=raw.has_camera,
-            lidar_front_x_m=round(_median(self._lidar_x), 4) if self._lidar_x else raw.lidar_front_x_m,
-            cam_front_x_m=round(_median(self._cam_x), 4) if self._cam_x else raw.cam_front_x_m,
+            lidar_front_x_m=sm_lidar_x,
+            cam_front_x_m=sm_cam_x,
             delta_x_mm=sm_dx,
             front_pass=bool(sm_dx is not None and abs(sm_dx) <= FRONT_DELTA_X_PASS_MM),
-            lidar_target_xy=raw.lidar_target_xy,
-            cam_target_xy=raw.cam_target_xy,
+            lidar_target_xy=sm_lidar_target,
+            cam_target_xy=sm_cam_target,
             delta_y_mm=sm_dy,
             lateral_pass=bool(sm_dy is not None and abs(sm_dy) <= LATERAL_DELTA_Y_PASS_MM),
             footprint_clearance_mm=sm_fp,
-            yaw_ready=raw.yaw_ready,
-            yaw_reason=raw.yaw_reason,
+            yaw_ready=eff_yaw_ready,
+            yaw_reason=eff_yaw_reason,
             solved_yaw_deg=sm_yaw,
             yaw_before_residual_deg=raw.yaw_before_residual_deg,
             yaw_after_residual_deg=raw.yaw_after_residual_deg,

@@ -35,7 +35,7 @@ from ..core.live_verify import (
     format_verification_report_toml,
     quaternion_to_rpy_deg,
 )
-from ..core.math_extrinsics import LaserScan2D, solve_rgbd_tilt_height
+from ..core.math_extrinsics import LaserScan2D, _wrap_deg, solve_rgbd_tilt_height
 from ..core.math_imu import Vector3
 from ..core.profile_io import (
     _default_bringup_root,
@@ -52,7 +52,7 @@ except ImportError:
     _np = None
 
 
-def _fast_parse_pointcloud2_xyz(msg: Any, *, max_points: int = 4500) -> list[Vector3]:
+def _fast_parse_pointcloud2_xyz(msg: Any, *, max_points: int = 8000) -> list[Vector3]:
     """Unpacks PointCloud2 xyz using vectorized numpy when present, else pure Python."""
     if _np is None or hasattr(msg, "points"):
         return parse_pointcloud2_xyz(msg, max_points=max_points)
@@ -67,7 +67,10 @@ def _fast_parse_pointcloud2_xyz(msg: Any, *, max_points: int = 4500) -> list[Vec
         return parse_pointcloud2_xyz(msg, max_points=max_points)
 
     point_step = int(msg.point_step)
-    total_pts = int(msg.width) * int(msg.height)
+    width = int(getattr(msg, "width", 0) or 0)
+    height = int(getattr(msg, "height", 1) or 1)
+    row_step = int(getattr(msg, "row_step", 0) or 0)
+    total_pts = width * height
     if total_pts <= 0 or point_step < 12:
         return []
 
@@ -75,8 +78,22 @@ def _fast_parse_pointcloud2_xyz(msg: Any, *, max_points: int = 4500) -> list[Vec
     usable = min(total_pts, raw.size // point_step)
     if usable <= 0:
         return []
-    stride = max(1, usable // max_points) if usable > max_points else 1
-    rows = raw[: usable * point_step].reshape(usable, point_step)[::stride]
+
+    if height > 1 and width > 1 and usable >= total_pts:
+        # Use a gentle 2D grid step first (step=1 for <=100k like 320x240, step=2 for 640x480)
+        # so NaN/out-of-range pixels are filtered BEFORE final subsampling to max_points.
+        step = max(1, int(math.sqrt(total_pts / 80_000)))
+        if row_step > width * point_step and raw.size >= height * row_step:
+            grid = raw[: height * row_step].reshape(height, row_step)[:, : width * point_step].reshape(
+                height, width, point_step
+            )
+        else:
+            grid = raw[: total_pts * point_step].reshape(height, width, point_step)
+        rows = grid[::step, ::step].reshape(-1, point_step)
+    else:
+        pre_cap = max(max_points * 4, 80_000)
+        stride = max(1, usable // pre_cap) if usable > pre_cap else 1
+        rows = raw[: usable * point_step].reshape(usable, point_step)[::stride]
 
     ox = offsets["x"][0]
     oy = offsets["y"][0]
@@ -89,6 +106,9 @@ def _fast_parse_pointcloud2_xyz(msg: Any, *, max_points: int = 4500) -> list[Vec
     if not _np.any(valid):
         return []
     xyz = _np.column_stack((xs[valid], ys[valid], zs[valid]))
+    if xyz.shape[0] > max_points:
+        idx = _np.linspace(0, xyz.shape[0] - 1, max_points, dtype=_np.intp)
+        xyz = xyz[idx]
     return [(float(a), float(b), float(c)) for a, b, c in xyz.tolist()]
 
 
@@ -159,7 +179,8 @@ class LiveRos2Monitor:
         self._camera_name = "front_camera"
         self._camera_xyz: Vector3 = (0.0, 0.0, 0.0)
         self._camera_rpy_deg: Vector3 = (0.0, 0.0, 0.0)
-        self._wheel_radius_m = 0.106
+        self._wheel_radius_m = 0.1065
+        self._pose_source: str = "live_tf"
 
         # Raw telemetry buffers (keep last 3 clouds for multi-frame high-precision commits)
         self._recent_clouds: deque[list[Vector3]] = deque(maxlen=3)
@@ -170,6 +191,13 @@ class LiveRos2Monitor:
         self._latest_gravity_body: Vector3 = (0.0, 0.0, -9.80665)
         self._latest_imu_t = 0.0
         self._latest_odom_t = 0.0
+        self._tf_static: dict[tuple[str, str], tuple[Vector3, Vector3]] = {}
+        self._latest_tf_static_t = 0.0
+        self._cloud_seq = 0
+        self._scan_seq = 0
+        self._config_seq = 0
+        self._last_analyzed_seqs: tuple[int, int, int] = (-1, -1, -1)
+        self._last_error: str = ""
 
         # Stateful analyzers & temporal smoothers
         self._motion = MotionTracker()
@@ -244,6 +272,7 @@ class LiveRos2Monitor:
             self._camera_rpy_deg = cam_rpy
             self._floor_filter.reset()
             self._align_filter.reset()
+            self._config_seq += 1
 
         self._rebuild_cached_bytes()
         return self.profile_info()
@@ -274,8 +303,9 @@ class LiveRos2Monitor:
         from nav_msgs.msg import Odometry
         from rcl_interfaces.srv import GetParameters
         from rclpy.executors import SingleThreadedExecutor
-        from rclpy.qos import qos_profile_sensor_data
+        from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
         from sensor_msgs.msg import Imu, LaserScan, PointCloud2
+        from tf2_msgs.msg import TFMessage
 
         if not rclpy.ok():
             rclpy.init()
@@ -291,6 +321,13 @@ class LiveRos2Monitor:
         self._node.create_subscription(LaserScan, lidar_topic, self._on_scan, qos_profile_sensor_data)
         self._node.create_subscription(Odometry, "/odom", self._on_odom, qos_profile_sensor_data)
         self._node.create_subscription(Imu, "/imu/data", self._on_imu, qos_profile_sensor_data)
+        tf_static_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=10,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self._node.create_subscription(TFMessage, "/tf_static", self._on_tf_static, tf_static_qos)
 
         # Best-effort read of current WHL_RADIUS from /bridge without blocking startup.
         try:
@@ -344,27 +381,54 @@ class LiveRos2Monitor:
         while not self._stop_event.is_set():
             t0 = time.monotonic()
             try:
-                self._run_one_analysis(fast_preview=True)
-            except Exception:  # noqa: BLE001
-                pass
+                with self._lock:
+                    cur_seqs = (self._cloud_seq, self._scan_seq, self._config_seq)
+                    changed = cur_seqs != self._last_analyzed_seqs
+                if changed:
+                    self._run_one_analysis(fast_preview=True)
+                else:
+                    self._rebuild_cached_bytes()
+            except Exception as exc:  # noqa: BLE001
+                with self._lock:
+                    self._last_error = f"{type(exc).__name__}: {exc}"
+                self._rebuild_cached_bytes()
             elapsed = time.monotonic() - t0
             sleep_s = max(0.04, self._analysis_interval_s - elapsed)
             self._stop_event.wait(sleep_s)
 
     def _on_cloud(self, msg: Any) -> None:
-        pts = _fast_parse_pointcloud2_xyz(msg, max_points=4500)
+        pts = _fast_parse_pointcloud2_xyz(msg, max_points=8000)
         if len(pts) < 10:
             return
         with self._lock:
             self._latest_cloud = pts
             self._recent_clouds.append(pts)
             self._latest_cloud_t = time.monotonic()
+            self._cloud_seq += 1
+
+    def _on_tf_static(self, msg: Any) -> None:
+        transforms = getattr(msg, "transforms", None) or []
+        if not transforms:
+            return
+        now = time.monotonic()
+        with self._lock:
+            for t in transforms:
+                parent = str(t.header.frame_id).lstrip("/")
+                child = str(t.child_frame_id).lstrip("/")
+                tr = t.transform.translation
+                rot = t.transform.rotation
+                xyz = (float(tr.x), float(tr.y), float(tr.z))
+                rpy = quaternion_to_rpy_deg(float(rot.x), float(rot.y), float(rot.z), float(rot.w))
+                self._tf_static[(parent, child)] = (xyz, rpy)
+            self._latest_tf_static_t = now
+            self._config_seq += 1
 
     def _on_scan(self, msg: Any) -> None:
         scan = parse_laserscan_2d(msg)
         with self._lock:
             self._latest_scan = scan
             self._latest_scan_t = time.monotonic()
+            self._scan_seq += 1
 
     def _on_odom(self, msg: Any) -> None:
         pos = msg.pose.pose.position
@@ -390,16 +454,94 @@ class LiveRos2Monitor:
                 self._latest_gravity_body = (-float(a.x), -float(a.y), -float(a.z))
             self._latest_imu_t = now
 
-    def _run_one_analysis(self, *, fast_preview: bool = True) -> None:
+    def set_pose_source(self, pose_source: str) -> dict[str, Any]:
+        """Switches active evaluation pose source between 'live_tf' and 'profile'."""
+        if pose_source not in ("live_tf", "profile"):
+            raise ValueError(f"Invalid pose_source '{pose_source}'; expected 'live_tf' or 'profile'")
+        with self._lock:
+            self._pose_source = pose_source
+            self._floor_filter.reset()
+            self._align_filter.reset()
+            self._config_seq += 1
+        self._rebuild_cached_bytes()
+        return {"ok": True, "pose_source": pose_source}
+
+    def _resolve_live_tf_locked(
+        self, now: float
+    ) -> tuple[float | None, tuple[Vector3, Vector3] | None, tuple[Vector3, Vector3] | None, dict[str, Any]]:
+        fp_tf = self._tf_static.get(("base_link", "base_footprint"))
+        fp_rev = self._tf_static.get(("base_footprint", "base_link"))
+        tf_base_h: float | None = None
+        if fp_tf is not None:
+            tf_base_h = -fp_tf[0][2]
+        elif fp_rev is not None:
+            tf_base_h = fp_rev[0][2]
+
+        tf_lidar = self._tf_static.get(("base_link", f"{self._lidar_name}_link"))
+        tf_cam = self._tf_static.get(("base_link", f"{self._camera_name}_link"))
+
+        mismatches: list[str] = []
+        if tf_base_h is not None and abs(tf_base_h - self._base_height_m) > 0.0005:
+            mismatches.append(f"base_height: TF {tf_base_h:.4f}m != profile {self._base_height_m:.4f}m")
+        if tf_lidar is not None:
+            l_xyz, l_rpy = tf_lidar
+            if any(abs(a - b) > 0.0005 for a, b in zip(l_xyz, self._lidar_xyz)):
+                mismatches.append(
+                    f"{self._lidar_name}.xyz: TF {[round(v, 4) for v in l_xyz]} "
+                    f"!= {[round(v, 4) for v in self._lidar_xyz]}"
+                )
+            if any(abs(_wrap_deg(a - b)) > 0.05 for a, b in zip(l_rpy, self._lidar_rpy_deg)):
+                mismatches.append(
+                    f"{self._lidar_name}.rpy: TF {[round(v, 2) for v in l_rpy]} "
+                    f"!= {[round(v, 2) for v in self._lidar_rpy_deg]}"
+                )
+        if tf_cam is not None:
+            c_xyz, c_rpy = tf_cam
+            if any(abs(a - b) > 0.0005 for a, b in zip(c_xyz, self._camera_xyz)):
+                mismatches.append(
+                    f"{self._camera_name}.xyz: TF {[round(v, 4) for v in c_xyz]} "
+                    f"!= {[round(v, 4) for v in self._camera_xyz]}"
+                )
+            if any(abs(_wrap_deg(a - b)) > 0.05 for a, b in zip(c_rpy, self._camera_rpy_deg)):
+                mismatches.append(
+                    f"{self._camera_name}.rpy: TF {[round(v, 2) for v in c_rpy]} "
+                    f"!= {[round(v, 2) for v in self._camera_rpy_deg]}"
+                )
+
+        has_any = any(x is not None for x in (tf_base_h, tf_lidar, tf_cam))
+        tf_age = (now - self._latest_tf_static_t) if self._latest_tf_static_t > 0 else None
+        info = {
+            "available": has_any,
+            "age_s": round(tf_age, 2) if tf_age is not None else None,
+            "base_height_m": round(tf_base_h, 4) if tf_base_h is not None else None,
+            "front_lidar": (
+                {"xyz": [round(v, 4) for v in tf_lidar[0]], "rpy_deg": [round(v, 3) for v in tf_lidar[1]]}
+                if tf_lidar is not None
+                else None
+            ),
+            "front_camera": (
+                {"xyz": [round(v, 4) for v in tf_cam[0]], "rpy_deg": [round(v, 3) for v in tf_cam[1]]}
+                if tf_cam is not None
+                else None
+            ),
+            "matches_profile": len(mismatches) == 0,
+            "mismatch_details": mismatches,
+        }
+        return tf_base_h, tf_lidar, tf_cam, info
+
+    def _run_one_analysis(self, *, fast_preview: bool = True) -> tuple[FloorPreview, AlignmentPreview]:
         t0 = time.monotonic()
         with self._lock:
+            seq_snapshot = (self._cloud_seq, self._scan_seq, self._config_seq)
             cloud = list(self._latest_cloud)
             scan = self._latest_scan
-            cam_xyz = self._camera_xyz
-            cam_rpy = self._camera_rpy_deg
-            lidar_xyz = self._lidar_xyz
-            lidar_rpy = self._lidar_rpy_deg
-            base_h = self._base_height_m
+            tf_base_h, tf_lidar, tf_cam, _ = self._resolve_live_tf_locked(t0)
+            use_tf = self._pose_source == "live_tf"
+            cam_xyz, cam_rpy = tf_cam if (use_tf and tf_cam is not None) else (self._camera_xyz, self._camera_rpy_deg)
+            lidar_xyz, lidar_rpy = (
+                tf_lidar if (use_tf and tf_lidar is not None) else (self._lidar_xyz, self._lidar_rpy_deg)
+            )
+            base_h = tf_base_h if (use_tf and tf_base_h is not None) else self._base_height_m
             fp_poly = list(self._footprint_polygon)
             grav = self._latest_gravity_body
 
@@ -424,16 +566,23 @@ class LiveRos2Monitor:
         )
         compute_ms = (time.monotonic() - t0) * 1000.0
         with self._lock:
-            self._cached_floor = self._floor_filter.update(raw_floor) if fast_preview else raw_floor
-            self._cached_align = self._align_filter.update(raw_align) if fast_preview else raw_align
+            floor = self._floor_filter.update(raw_floor) if fast_preview else raw_floor
+            align = self._align_filter.update(raw_align) if fast_preview else raw_align
+            self._cached_floor = floor
+            self._cached_align = align
+            self._last_analyzed_seqs = seq_snapshot
             self._last_compute_ms = round(compute_ms, 1)
+            self._last_error = ""
         self._rebuild_cached_bytes()
+        return floor, align
 
     def _build_state_dict_locked(self, now: float) -> dict[str, Any]:
         cloud_age = (now - self._latest_cloud_t) if self._latest_cloud_t > 0 else None
         scan_age = (now - self._latest_scan_t) if self._latest_scan_t > 0 else None
         odom_age = (now - self._latest_odom_t) if self._latest_odom_t > 0 else None
         imu_age = (now - self._latest_imu_t) if self._latest_imu_t > 0 else None
+        _, _, _, live_tf = self._resolve_live_tf_locked(now)
+        effective_pose_source = "live_tf" if (self._pose_source == "live_tf" and live_tf["available"]) else "profile"
         return {
             "profile": {
                 "vehicle": self._vehicle_name,
@@ -451,6 +600,9 @@ class LiveRos2Monitor:
                     "rpy_deg": [round(v, 3) for v in self._camera_rpy_deg],
                 },
             },
+            "pose_source": self._pose_source,
+            "effective_pose_source": effective_pose_source,
+            "live_tf": live_tf,
             "ages_s": {
                 "camera": round(cloud_age, 2) if cloud_age is not None else None,
                 "lidar": round(scan_age, 2) if scan_age is not None else None,
@@ -458,6 +610,7 @@ class LiveRos2Monitor:
                 "imu": round(imu_age, 2) if imu_age is not None else None,
             },
             "compute_ms": self._last_compute_ms,
+            "last_error": self._last_error,
             "floor": self._cached_floor.to_dict(),
             "align": self._cached_align.to_dict(),
             "motion": self._motion.snapshot(),
@@ -526,7 +679,7 @@ class LiveRos2Monitor:
         if not frames:
             raise ValueError("No RGB-D frames available yet")
 
-        solved = solve_rgbd_tilt_height(frames, base_height_m=base_h, gravity_body=grav)
+        solved = solve_rgbd_tilt_height(frames, base_height_m=base_h, gravity_body=grav, max_depth_m=2.2)
         new_z = solved.height_above_base_link_m if update_z else cam_xyz[2]
         new_xyz = (cam_xyz[0], cam_xyz[1], float(new_z))
         new_rpy = (float(solved.roll_deg), float(solved.pitch_deg), cam_rpy[2])
@@ -566,11 +719,10 @@ class LiveRos2Monitor:
 
     def commit_rgbd_yaw(self) -> dict[str, Any]:
         """Runs full-precision RGB-D yaw solve and writes it to the user vehicle profile."""
-        self._run_one_analysis(fast_preview=False)
+        _, align = self._run_one_analysis(fast_preview=False)
+        if not align.yaw_ready or align.solved_yaw_deg is None:
+            raise ValueError(f"RGB-D yaw calibration not ready: {align.yaw_reason}")
         with self._lock:
-            align = self._cached_align
-            if not align.yaw_ready or align.solved_yaw_deg is None:
-                raise ValueError(f"RGB-D yaw calibration not ready: {align.yaw_reason}")
             new_xyz = self._camera_xyz
             new_rpy = (self._camera_rpy_deg[0], self._camera_rpy_deg[1], float(align.solved_yaw_deg))
             profile_path = self._profile_path
@@ -700,13 +852,11 @@ class LiveRos2Monitor:
 
     def save_verification_report(self, out_dir: Path | None = None) -> dict[str, Any]:
         """Writes timestamped Markdown + TOML verification reports to disk."""
-        snap = self.get_snapshot(force=True)
+        floor, align = self._run_one_analysis(fast_preview=False)
         with self._lock:
-            floor = self._cached_floor
-            align = self._cached_align
             motion = self._motion.snapshot()
             wheel_eval = self._last_wheel_eval
-            profile = snap["profile"]
+            profile = self._build_state_dict_locked(time.monotonic())["profile"]
 
         target_dir = (out_dir if out_dir is not None else default_reports_dir()).expanduser()
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -816,6 +966,9 @@ def create_http_server(monitor: Any, host: str = "0.0.0.0", port: int = 8765) ->
                     self._send_json(HTTPStatus.OK, monitor.evaluate_wheel_radius(dist, rad))
                 elif path == "/api/profile/reload":
                     self._send_json(HTTPStatus.OK, monitor.reload_profile())
+                elif path == "/api/pose_source":
+                    pose_source = str(body.get("pose_source", ""))
+                    self._send_json(HTTPStatus.OK, monitor.set_pose_source(pose_source))
                 elif path == "/api/report/save":
                     self._send_json(HTTPStatus.OK, monitor.save_verification_report())
                 else:

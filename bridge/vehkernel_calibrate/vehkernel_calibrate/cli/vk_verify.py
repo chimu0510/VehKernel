@@ -76,11 +76,22 @@ def format_cli_dashboard(state: dict[str, Any], message: str = "") -> str:
         return "--" if v is None else f"{v}{suffix}"
 
     fp = a["footprint_clearance_mm"]
+    live_tf = state.get("live_tf") or {}
+    pose_src = state.get("effective_pose_source") or state.get("pose_source") or "profile"
     lines = [
-        f"=== Vehkernel Live Verify: {p['vehicle']} (base_height={p['base_height_m']:.4f} m) ===",
+        f"=== Vehkernel Live Verify: {p['vehicle']} (base_height={p['base_height_m']:.4f} m, pose={pose_src}) ===",
         f"Profile: {p['profile_path']}",
         f"Streams: CAM={_age(ages['camera'])}  LIDAR={_age(ages['lidar'])}  "
         f"ODOM={_age(ages['odom'])}  IMU={_age(ages['imu'])}",
+    ]
+    if live_tf.get("available") and not live_tf.get("matches_profile", True):
+        details = "; ".join(live_tf.get("mismatch_details") or [])
+        lines.append(
+            f"WARNING: /tf_static != disk profile ({details}) -> restart navigation.launch.py!"
+        )
+    if state.get("last_error"):
+        lines.append(f"Analysis error: {state['last_error']}")
+    lines.extend([
         "-" * 78,
         f"[1. RGB-D FLOOR]  {'READY' if f['ready'] else 'WAIT '} | {f['status_reason']}",
         f"  Solved: pitch={_val(f['solved_pitch_deg'], ' deg')} ({f['pitch_zone']})  "
@@ -108,7 +119,7 @@ def format_cli_dashboard(state: dict[str, Any], message: str = "") -> str:
         f"ax={_val(m['accel_x_mps2'], ' m/s^2')}",
         "-" * 78,
         "Keys: [f] Commit RGB-D Floor  [y] Commit RGB-D Yaw  [z] Zero Odom  [r] Reload  [s] Save Report  [q] Quit",
-    ]
+    ])
     if message:
         lines.append(f"Status: {message}")
     return "\n".join(lines)
