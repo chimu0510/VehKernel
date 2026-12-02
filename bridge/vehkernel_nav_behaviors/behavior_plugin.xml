@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Nav2 behavior plugins exported by vehkernel_nav_behaviors (ADR-0029). -->
+<class_libraries>
+  <library path="vehkernel_escape_obstacle_behavior">
+    <class name="vehkernel_nav_behaviors::EscapeObstacle"
+           type="vehkernel_nav_behaviors::EscapeObstacle"
+           base_class_type="nav2_core::Behavior">
+      <description>Polygon-aware recovery behavior that turns or arcs away from a grazing obstacle into collision-free space.</description>
+    </class>
+  </library>
+</class_libraries>

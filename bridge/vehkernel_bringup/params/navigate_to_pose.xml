@@ -1,8 +1,8 @@
 <!--
   SPDX-License-Identifier: GPL-3.0-or-later
-  Navigate-to-pose behavior tree with 1 Hz replanning and conservative recovery.
-  Omits the blind +90 deg left Spin recovery from Nav2's default tree so asymmetric
-  differential-drive chassis do not swing their rear tail into corridor walls.
+  Navigate-to-pose behavior tree with 1 Hz replanning and polygon-aware recovery.
+  Replaces Nav2's blind +90 deg Spin recovery with vehkernel_nav_behaviors::EscapeObstacle
+  so asymmetric differential-drive chassis rotate or arc away from grazing walls into open space.
 -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
@@ -39,6 +39,7 @@
               <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
               <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
             </Sequence>
+            <Spin server_name="escape_obstacle" spin_dist="0.60" time_allowance="8.0" error_code_id="{escape_obstacle_error_code}"/>
             <DriveOnHeading dist_to_travel="0.25" speed="0.20" time_allowance="5.0" error_code_id="{drive_on_heading_error_code}"/>
             <BackUp backup_dist="0.20" backup_speed="0.15" error_code_id="{backup_code_id}"/>
             <Wait wait_duration="2.0"/>
