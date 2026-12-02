@@ -836,10 +836,10 @@ def solve_rgbd_yaw(
     resolution_m = 0.06
     ref_cells = _build_occupancy_lookup(lidar_base_2d, resolution_m=resolution_m)
 
-    # Coarse 1D yaw search in [-search_deg, +search_deg] at 0.5 deg steps.
+    # Coarse 1D yaw search in [-search_deg, +search_deg] at 0.5 deg steps (tie centroid avoids left-edge bias).
     coarse_step = 0.5
     n_steps = int(round((2.0 * search_deg) / coarse_step))
-    best_yaw = 0.0
+    best_cands: list[float] = [0.0]
     best_score = -1.0
     for k in range(n_steps + 1):
         cand_deg = -search_deg + k * coarse_step
@@ -853,16 +853,19 @@ def solve_rgbd_yaw(
             if (int(math.floor(bx * inv)), int(math.floor(by * inv))) in ref_cells:
                 hits += 1
         score = hits / len(slice_2d)
-        if score > best_score:
+        if score > best_score + 1e-9:
             best_score = score
-            best_yaw = cand_deg
+            best_cands = [cand_deg]
+        elif abs(score - best_score) <= 1e-9:
+            best_cands.append(cand_deg)
+    best_yaw = sum(best_cands) / len(best_cands)
 
-    # Fine 0.1 deg search around best_yaw +/- 1.5 deg.
+    # Fine 0.1 deg search around best_yaw +/- 3.0 deg (tie centroid for unbiased yaw on close walls).
     fine_res = 0.04
     fine_cells = _build_occupancy_lookup(lidar_base_2d, resolution_m=fine_res)
-    fine_yaw = best_yaw
+    fine_cands: list[float] = [best_yaw]
     fine_score = -1.0
-    for k in range(-15, 16):
+    for k in range(-30, 31):
         cand_deg = best_yaw + k * 0.1
         rad = math.radians(cand_deg)
         c, s = math.cos(rad), math.sin(rad)
@@ -874,9 +877,12 @@ def solve_rgbd_yaw(
             if (int(math.floor(bx * inv)), int(math.floor(by * inv))) in fine_cells:
                 hits += 1
         score = hits / len(slice_2d)
-        if score > fine_score:
+        if score > fine_score + 1e-9:
             fine_score = score
-            fine_yaw = cand_deg
+            fine_cands = [cand_deg]
+        elif abs(score - fine_score) <= 1e-9:
+            fine_cands.append(cand_deg)
+    fine_yaw = sum(fine_cands) / len(fine_cands)
 
     if fine_score < min_confidence:
         raise CalibrationMathError(

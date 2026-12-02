@@ -1,0 +1,620 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehkernel Live Calibration &amp; Verification</title>
+<style>
+  :root {
+    --bg: #0f141b;
+    --card: #171f2b;
+    --border: #273345;
+    --text: #e6edf5;
+    --muted: #8ea0b5;
+    --ok: #2ecc71;
+    --warn: #f1c40f;
+    --err: #ff6b6b;
+    --accent: #4dabf7;
+    --lidar: #ff6e5a;
+    --cam: #56ccf2;
+    --solved: #4ade80;
+    --foot: #ffc34b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 12px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+    font-size: 13px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 12px;
+  }
+  .title { font-size: 16px; font-weight: 700; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .pill {
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: #101720;
+  }
+  .pill.ok { border-color: var(--ok); color: var(--ok); }
+  .pill.warn { border-color: var(--warn); color: var(--warn); }
+  .pill.err { border-color: var(--err); color: var(--err); }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 12px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .card-title { font-weight: 700; font-size: 14px; }
+  .banner {
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: #121a24;
+  }
+  .banner.ok { border-color: var(--ok); color: var(--ok); background: rgba(46, 204, 113, 0.10); }
+  .banner.warn { border-color: var(--warn); color: var(--warn); background: rgba(241, 196, 15, 0.10); }
+  .banner.err { border-color: var(--err); color: var(--err); background: rgba(255, 107, 107, 0.10); }
+  canvas {
+    width: 100%;
+    height: 250px;
+    background: #0b1016;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    display: block;
+  }
+  canvas.square { height: 300px; }
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+  }
+  .metric {
+    background: #111822;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+  }
+  .metric .k { color: var(--muted); font-size: 11px; }
+  .metric .v { font-size: 15px; font-weight: 700; margin-top: 2px; }
+  .metric .v.ok { color: var(--ok); }
+  .metric .v.warn { color: var(--warn); }
+  .metric .v.err { color: var(--err); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  button {
+    background: #233246;
+    color: var(--text);
+    border: 1px solid #38506e;
+    border-radius: 6px;
+    padding: 7px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #2d425d; }
+  button.primary { background: #1c6b44; border-color: var(--ok); }
+  button.primary:hover:not(:disabled) { background: #238656; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  label.chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  input[type="number"] {
+    width: 84px;
+    padding: 6px 8px;
+    background: #0f1620;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    margin-right: 4px;
+    vertical-align: middle;
+  }
+  #toast {
+    display: none;
+    margin-bottom: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  #toast.show { display: block; }
+  pre.report {
+    max-height: 180px;
+    overflow: auto;
+    background: #0b1016;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    font-size: 11px;
+    margin: 0;
+    display: none;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="title">Vehkernel Live Calibration &amp; Verification</div>
+    <div class="sub" id="profileInfo">Connecting...</div>
+  </div>
+  <div class="pills">
+    <span class="pill" id="pillCam">CAM</span>
+    <span class="pill" id="pillLidar">LIDAR</span>
+    <span class="pill" id="pillOdom">ODOM</span>
+    <span class="pill" id="pillImu">IMU</span>
+    <span class="pill" id="pillPerf">-- ms</span>
+    <button id="btnFreeze" onclick="toggleFreeze()">Freeze</button>
+    <button onclick="postAction('/api/profile/reload', {})">Reload Profile</button>
+    <button class="primary" onclick="saveReport()">Save Report</button>
+  </div>
+</header>
+
+<div id="toast" class="banner"></div>
+
+<div class="grid">
+  <!-- Panel 1: RGB-D Floor & Pitch -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">1. RGB-D Floor &amp; Pitch (Side View)</div>
+      <span class="pill" id="pitchBadge">PITCH</span>
+    </div>
+    <div id="floorBanner" class="banner">Waiting for RGB-D point cloud...</div>
+    <canvas id="sideCanvas" width="600" height="250"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--cam)"></i>Current TF</span>
+      <span><i class="dot" style="background:var(--solved)"></i>Solved Preview</span>
+      <span><i class="dot" style="background:var(--foot)"></i>Floor z=0</span>
+      <label class="chk"><input type="checkbox" id="chkSolvedFloor" checked>Show Solved</label>
+    </div>
+    <div class="metrics">
+      <div class="metric"><div class="k">Solved Pitch (0..+5°)</div><div class="v" id="mPitch">--</div></div>
+      <div class="metric"><div class="k">Solved Roll</div><div class="v" id="mRoll">--</div></div>
+      <div class="metric"><div class="k">Inliers (&ge;30%)</div><div class="v" id="mInlier">--</div></div>
+      <div class="metric"><div class="k">RMS (&lt;15 mm)</div><div class="v" id="mRms">--</div></div>
+      <div class="metric"><div class="k">Solved Cam Z</div><div class="v" id="mCamZ">--</div></div>
+      <div class="metric"><div class="k">Cur Floor Z (&le;10mm)</div><div class="v" id="mCurFloorZ">--</div></div>
+    </div>
+    <div class="controls">
+      <label class="chk"><input type="checkbox" id="chkUpdateZ" checked>Update camera Z from floor fit</label>
+      <button id="btnCommitFloor" class="primary" disabled onclick="commitFloor()">Commit Tilt / Height</button>
+    </div>
+  </section>
+
+  <!-- Panel 2: LiDAR <-> RGB-D Alignment & Footprint -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">2. LiDAR &harr; RGB-D Alignment &amp; Footprint (Top View)</div>
+      <label class="chk">Range <input type="range" id="rangeSlider" min="1.2" max="4.0" step="0.2" value="2.4" style="width:80px"> <span id="rangeVal">2.4m</span></label>
+    </div>
+    <div id="yawBanner" class="banner">Waiting for LiDAR and RGB-D...</div>
+    <canvas id="topCanvas" class="square" width="600" height="300"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--foot)"></i>Footprint</span>
+      <span><i class="dot" style="background:var(--lidar)"></i>2D LiDAR</span>
+      <span><i class="dot" style="background:var(--cam)"></i>RGB-D Slice</span>
+      <span><i class="dot" style="background:var(--solved)"></i>Solved Yaw</span>
+      <label class="chk"><input type="checkbox" id="chkSolvedYaw" checked>Show Solved Yaw</label>
+    </div>
+    <div class="metrics">
+      <div class="metric"><div class="k">Front dX (&le;15mm)</div><div class="v" id="mDx">--</div></div>
+      <div class="metric"><div class="k">Target dY (&le;15mm)</div><div class="v" id="mDy">--</div></div>
+      <div class="metric"><div class="k">Solved RGB-D Yaw</div><div class="v" id="mYaw">--</div></div>
+      <div class="metric"><div class="k">Yaw Conf (&ge;25%)</div><div class="v" id="mYawConf">--</div></div>
+      <div class="metric"><div class="k">Footprint F / R</div><div class="v" id="mFpFR">--</div></div>
+      <div class="metric"><div class="k">Footprint L / R</div><div class="v" id="mFpLR">--</div></div>
+    </div>
+    <div class="controls">
+      <button id="btnCommitYaw" class="primary" disabled onclick="commitYaw()">Commit RGB-D Yaw</button>
+    </div>
+  </section>
+
+  <!-- Panel 3: Odom, Spin & LiDAR Orientation -->
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">3. Odom Line / 360&deg; Spin / LiDAR Orientation</div>
+      <button onclick="postAction('/api/motion/zero', {})">Zero Reference</button>
+    </div>
+    <div class="metrics">
+      <div class="metric"><div class="k">Straight Dist</div><div class="v" id="mDist">--</div></div>
+      <div class="metric"><div class="k">Lateral Drift</div><div class="v" id="mLat">--</div></div>
+      <div class="metric"><div class="k">Unwrapped Yaw</div><div class="v" id="mOdomYaw">--</div></div>
+      <div class="metric"><div class="k">IMU Pitch / Max</div><div class="v" id="mImuPitch">--</div></div>
+      <div class="metric"><div class="k">IMU Roll / Max</div><div class="v" id="mImuRoll">--</div></div>
+      <div class="metric"><div class="k">Accel X (Centrip.)</div><div class="v" id="mAx">--</div></div>
+    </div>
+    <div class="controls">
+      <span class="sub">Tape distance (m):</span>
+      <input type="number" id="inpTape" value="2.00" step="0.05" min="0.1">
+      <button onclick="evalWheel()">Eval WHL_RADIUS</button>
+      <span id="wheelEvalOut" class="sub"></span>
+    </div>
+    <div class="banner" id="lidarCalBanner">LiDAR Orientation: idle — click Start Spin to capture baseline scan.</div>
+    <div class="controls">
+      <button onclick="lidarCal('start_spin')">1. Start Spin</button>
+      <button onclick="lidarCal('finish_spin')">2. End Spin (20-30&deg;)</button>
+      <button onclick="lidarCal('finish_forward')">3. End Forward (~0.5m)</button>
+      <button id="btnCommitLidar" class="primary" disabled onclick="lidarCal('commit')">Commit LiDAR</button>
+      <button onclick="lidarCal('reset')">Reset</button>
+    </div>
+    <pre id="reportBox" class="report"></pre>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let latestState = null;
+let frozen = false;
+let pollInFlight = false;
+
+function toggleFreeze() {
+  frozen = !frozen;
+  $("btnFreeze").textContent = frozen ? "Resume" : "Freeze";
+  $("btnFreeze").className = frozen ? "primary" : "";
+}
+
+function fmt(v, digits = 1, unit = "") {
+  if (v === null || v === undefined || Number.isNaN(v)) return "--";
+  return Number(v).toFixed(digits) + unit;
+}
+
+function showToast(msg, kind = "ok") {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "banner show " + kind;
+}
+
+async function postAction(url, body) {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Request failed", "err");
+      return null;
+    }
+    if (data.message) showToast(data.message, "ok");
+    await pollState();
+    return data;
+  } catch (err) {
+    showToast("Network error: " + err, "err");
+    return null;
+  }
+}
+
+async function commitFloor() {
+  await postAction("/api/commit/rgbd_tilt_height", { update_z: $("chkUpdateZ").checked });
+}
+
+async function commitYaw() {
+  await postAction("/api/commit/rgbd_yaw", {});
+}
+
+async function lidarCal(action) {
+  await postAction("/api/lidar_cal", { action });
+}
+
+async function evalWheel() {
+  const dist = parseFloat($("inpTape").value);
+  const data = await postAction("/api/motion/wheel_radius_eval", { measured_dist_m: dist });
+  if (data) {
+    $("wheelEvalOut").textContent =
+      `Err ${data.error_mm} mm (${data.error_pct}%) | Suggested WHL_RADIUS = ${data.suggested_wheel_radius_m} m`;
+  }
+}
+
+async function saveReport() {
+  const data = await postAction("/api/report/save", {});
+  if (data && data.ok) {
+    showToast(`Saved report: ${data.markdown_path}`, "ok");
+    $("reportBox").style.display = "block";
+    $("reportBox").textContent = data.markdown;
+  }
+}
+
+function setAgePill(id, label, age) {
+  const el = $(id);
+  if (age === null || age === undefined) {
+    el.textContent = label + ": --";
+    el.className = "pill err";
+  } else if (age < 2.0) {
+    el.textContent = label + ": OK";
+    el.className = "pill ok";
+  } else {
+    el.textContent = `${label}: ${age.toFixed(1)}s`;
+    el.className = "pill warn";
+  }
+}
+
+function drawSideView(state) {
+  const cv = $("sideCanvas");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const xMin = 0.0, xMax = 2.4;
+  const zMin = -0.20, zMax = 1.15;
+  const sx = (x) => ((x - xMin) / (xMax - xMin)) * (W - 44) + 34;
+  const sz = (z) => H - 22 - ((z - zMin) / (zMax - zMin)) * (H - 34);
+
+  // Voxel obstacle band (0.10..0.90 m above floor)
+  ctx.fillStyle = "rgba(77, 171, 247, 0.08)";
+  ctx.fillRect(sx(0.45), sz(0.90), sx(2.0) - sx(0.45), sz(0.10) - sz(0.90));
+
+  // Grid lines
+  ctx.strokeStyle = "#1e2938";
+  ctx.lineWidth = 1;
+  ctx.font = "10px monospace";
+  ctx.fillStyle = "#6c8098";
+  for (let x = 0; x <= 2.41; x += 0.5) {
+    ctx.beginPath(); ctx.moveTo(sx(x), 8); ctx.lineTo(sx(x), H - 22); ctx.stroke();
+    ctx.fillText(x.toFixed(1) + "m", sx(x) - 10, H - 8);
+  }
+  for (let z = -0.1; z <= 1.01; z += 0.2) {
+    ctx.beginPath(); ctx.moveTo(34, sz(z)); ctx.lineTo(W - 8, sz(z)); ctx.stroke();
+    ctx.fillText(z.toFixed(1), 4, sz(z) + 3);
+  }
+
+  // Floor z = 0 line
+  ctx.strokeStyle = "#ffc34b";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(34, sz(0)); ctx.lineTo(W - 8, sz(0)); ctx.stroke();
+
+  // Camera position marker
+  const bh = state.profile.base_height_m || 0.2426;
+  const cam = state.profile.front_camera.xyz;
+  ctx.fillStyle = "#4dabf7";
+  ctx.beginPath(); ctx.arc(sx(cam[0]), sz(cam[2] + bh), 4, 0, Math.PI * 2); ctx.fill();
+
+  // Current TF side points
+  ctx.fillStyle = "rgba(86, 204, 242, 0.75)";
+  for (const [x, z] of (state.floor.side_points_current || [])) {
+    ctx.fillRect(sx(x) - 1.5, sz(z) - 1.5, 3, 3);
+  }
+  // Solved TF side points (only render when floor plane is actually locked)
+  if ($("chkSolvedFloor").checked && state.floor.ready) {
+    ctx.fillStyle = "rgba(74, 222, 128, 0.85)";
+    for (const [x, z] of (state.floor.side_points_solved || [])) {
+      ctx.fillRect(sx(x) - 1.5, sz(z) - 1.5, 3, 3);
+    }
+  }
+}
+
+function drawTopView(state) {
+  const cv = $("topCanvas");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const rangeM = parseFloat($("rangeSlider").value);
+  $("rangeVal").textContent = rangeM.toFixed(1) + "m";
+  const scale = Math.min(W, H) / (2.0 * rangeM);
+  // Up on canvas = +X forward; Left on canvas = +Y left (REP 103)
+  const cx = W * 0.5;
+  const cy = H * 0.65;
+  const toCanvas = (x, y) => [cx - y * scale, cy - x * scale];
+
+  // Concentric range rings
+  ctx.strokeStyle = "#1d2735";
+  ctx.lineWidth = 1;
+  ctx.font = "10px monospace";
+  ctx.fillStyle = "#6c8098";
+  for (let r = 0.5; r <= rangeM + 0.01; r += 0.5) {
+    ctx.beginPath(); ctx.arc(cx, cy, r * scale, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillText(r.toFixed(1) + "m", cx + 4, cy - r * scale + 10);
+  }
+  // Axes
+  ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
+
+  // Footprint polygon (yellow)
+  const fp = state.align.footprint_xy || [];
+  if (fp.length >= 3) {
+    ctx.strokeStyle = "#ffc34b";
+    ctx.fillStyle = "rgba(255, 195, 75, 0.12)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    fp.forEach(([x, y], idx) => {
+      const [px, py] = toCanvas(x, y);
+      if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+
+  // LiDAR points (red)
+  ctx.fillStyle = "#ff6e5a";
+  for (const [x, y] of (state.align.lidar_xy || [])) {
+    const [px, py] = toCanvas(x, y);
+    ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+  }
+
+  // RGB-D slice (blue)
+  ctx.fillStyle = "rgba(86, 204, 242, 0.85)";
+  for (const [x, y] of (state.align.cam_slice_xy || [])) {
+    const [px, py] = toCanvas(x, y);
+    ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+  }
+
+  // Solved Yaw preview (green)
+  if ($("chkSolvedYaw").checked) {
+    ctx.fillStyle = "rgba(74, 222, 128, 0.85)";
+    for (const [x, y] of (state.align.cam_slice_solved_xy || [])) {
+      const [px, py] = toCanvas(x, y);
+      ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+    }
+  }
+}
+
+function render(state) {
+  latestState = state;
+  const p = state.profile;
+  $("profileInfo").textContent =
+    `${p.vehicle} | base_height=${p.base_height_m}m | lidar=${JSON.stringify(p.front_lidar.xyz)} yaw=${p.front_lidar.rpy_deg[2]}° | cam=${JSON.stringify(p.front_camera.xyz)} rpy=${JSON.stringify(p.front_camera.rpy_deg)}°`;
+
+  setAgePill("pillCam", "CAM", state.ages_s.camera);
+  setAgePill("pillLidar", "LIDAR", state.ages_s.lidar);
+  setAgePill("pillOdom", "ODOM", state.ages_s.odom);
+  setAgePill("pillImu", "IMU", state.ages_s.imu);
+  const cm = state.compute_ms;
+  $("pillPerf").textContent = cm !== undefined ? `BG ${cm.toFixed(0)}ms` : "-- ms";
+  $("pillPerf").className = "pill " + (cm !== undefined && cm < 80 ? "ok" : "warn");
+
+  // Panel 1: Floor
+  const f = state.floor;
+  const fb = $("floorBanner");
+  fb.textContent = f.status_reason;
+  fb.className = "banner " + (f.ready ? "ok" : (f.has_data ? "warn" : "err"));
+  $("btnCommitFloor").disabled = !f.ready;
+
+  const pb = $("pitchBadge");
+  pb.textContent = "PITCH: " + f.pitch_zone;
+  pb.className = "pill " + (f.pitch_zone === "OPTIMAL" ? "ok" : (f.pitch_zone === "ACCEPTABLE" ? "warn" : "err"));
+
+  $("mPitch").textContent = fmt(f.solved_pitch_deg, 2, "°");
+  $("mPitch").className = "v " + (f.pitch_zone === "OPTIMAL" ? "ok" : (f.pitch_zone === "ACCEPTABLE" ? "warn" : "err"));
+  $("mRoll").textContent = fmt(f.solved_roll_deg, 2, "°");
+  $("mInlier").textContent = fmt(f.inlier_ratio * 100, 1, "%");
+  $("mInlier").className = "v " + (f.inlier_ratio >= 0.30 ? "ok" : "warn");
+  $("mRms").textContent = fmt(f.rms_mm, 1, " mm");
+  $("mRms").className = "v " + (f.rms_mm !== null && f.rms_mm < 15.0 ? "ok" : "warn");
+  $("mCamZ").textContent = fmt(f.solved_camera_z_m, 4, " m");
+  $("mCurFloorZ").textContent = fmt(f.current_floor_median_z_mm, 1, " mm");
+  $("mCurFloorZ").className = "v " + (f.current_pass ? "ok" : "warn");
+  drawSideView(state);
+
+  // Panel 2: Alignment
+  const a = state.align;
+  const yb = $("yawBanner");
+  yb.textContent = a.yaw_reason;
+  yb.className = "banner " + (a.yaw_ready ? "ok" : "warn");
+  $("btnCommitYaw").disabled = !a.yaw_ready;
+
+  $("mDx").textContent = fmt(a.delta_x_mm, 1, " mm");
+  $("mDx").className = "v " + (a.delta_x_mm === null ? "" : (a.front_pass ? "ok" : "err"));
+  $("mDy").textContent = fmt(a.delta_y_mm, 1, " mm");
+  $("mDy").className = "v " + (a.delta_y_mm === null ? "" : (a.lateral_pass ? "ok" : "err"));
+  $("mYaw").textContent = fmt(a.solved_yaw_deg, 2, "°");
+  $("mYawConf").textContent = a.yaw_confidence !== null ? fmt(a.yaw_confidence * 100, 0, "%") : "--";
+  const fp = a.footprint_clearance_mm || {};
+  $("mFpFR").textContent = `${fmt(fp.front, 0)} / ${fmt(fp.rear, 0)} mm`;
+  $("mFpLR").textContent = `${fmt(fp.left, 0)} / ${fmt(fp.right, 0)} mm`;
+  drawTopView(state);
+
+  // Panel 3: Motion & LiDAR Cal
+  const m = state.motion;
+  $("mDist").textContent = fmt(m.straight_dist_m, 3, " m");
+  $("mLat").textContent = fmt((m.lateral_drift_m || 0) * 1000, 1, " mm");
+  $("mOdomYaw").textContent = `${fmt(m.unwrapped_yaw_deg, 1, "°")} (${fmt(m.turns, 2)}t)`;
+  $("mImuPitch").textContent = `${fmt(m.imu_pitch_deg, 1)}° / ${fmt(m.max_abs_pitch_drift_deg, 1)}°`;
+  $("mImuPitch").className = "v " + (m.max_abs_pitch_drift_deg <= 2.0 ? "ok" : "warn");
+  $("mImuRoll").textContent = `${fmt(m.imu_roll_deg, 1)}° / ${fmt(m.max_abs_roll_drift_deg, 1)}°`;
+  $("mImuRoll").className = "v " + (m.max_abs_roll_drift_deg <= 2.0 ? "ok" : "warn");
+  $("mAx").textContent = fmt(m.accel_x_mps2, 2, " m/s²");
+
+  const lc = state.lidar_cal;
+  const lcb = $("lidarCalBanner");
+  if (lc.error) {
+    lcb.textContent = "LiDAR Calibration Error: " + lc.error;
+    lcb.className = "banner err";
+  } else if (lc.stage === "spinning") {
+    lcb.textContent = `Stage 1/2 SPINNING: integrated yaw = ${lc.integrated_yaw_deg}° (rotate 20-30°, then click End Spin)`;
+    lcb.className = "banner " + (lc.spin_ready ? "ok" : "warn");
+  } else if (lc.stage === "driving_forward") {
+    lcb.textContent = `Stage 2/2 FORWARD: drive straight forward ~0.5 m, then click End Forward`;
+    lcb.className = "banner warn";
+  } else if (lc.stage === "ready" && lc.result) {
+    lcb.textContent = `READY: roll=${lc.result.roll_deg}°, yaw=${lc.result.yaw_deg}°, conf=${(lc.result.confidence * 100).toFixed(0)}% — click Commit LiDAR`;
+    lcb.className = "banner ok";
+  } else {
+    lcb.textContent = "LiDAR Orientation: idle — click 1. Start Spin to capture baseline scan.";
+    lcb.className = "banner";
+  }
+  $("btnCommitLidar").disabled = !(lc.stage === "ready" && lc.result);
+}
+
+async function pollState() {
+  if (pollInFlight || frozen) return;
+  pollInFlight = true;
+  try {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (!frozen) render(data);
+    }
+  } catch (_) {
+  } finally {
+    pollInFlight = false;
+  }
+}
+
+async function pollLoop() {
+  await pollState();
+  setTimeout(pollLoop, 150);
+}
+
+$("rangeSlider").addEventListener("input", () => { if (latestState) drawTopView(latestState); });
+$("chkSolvedFloor").addEventListener("change", () => { if (latestState) drawSideView(latestState); });
+$("chkSolvedYaw").addEventListener("change", () => { if (latestState) drawTopView(latestState); });
+
+pollLoop();
+</script>
+</body>
+</html>
