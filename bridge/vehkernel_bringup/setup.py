@@ -13,6 +13,7 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
+        ("share/" + package_name + "/foxglove", glob("foxglove/*.json")),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
         ("share/" + package_name + "/localization", glob("localization/*.toml") + glob("localization/*.yaml")),
         ("share/" + package_name + "/maps", glob("maps/*.yaml") + glob("maps/*.pgm")),
@@ -30,7 +31,10 @@ setup(
     tests_require=["pytest"],
     entry_points={
         "console_scripts": [
+            "elevator_monitor = vehkernel_bringup.elevator_monitor:main",
+            "icp_odom_tf_broadcaster = vehkernel_bringup.icp_odom_tf_broadcaster:main",
             "save_map = vehkernel_bringup.save_map:main",
+            "scan_to_cloud = vehkernel_bringup.scan_to_cloud:main",
         ],
     },
 )

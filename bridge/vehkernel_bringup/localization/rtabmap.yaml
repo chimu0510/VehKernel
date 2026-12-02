@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# RTAB-Map 3D/2D SLAM and localization parameters (ADR-0029).
+icp_odometry:
+  ros__parameters:
+    use_sim_time: false
+    frame_id: base_link
+    odom_frame_id: icp_odom
+    guess_frame_id: odom
+    # Disabled here; icp_odom_tf_broadcaster publishes future-dated icp_odom -> odom at 20 Hz so Nav2 does not stall or extrapolate.
+    publish_tf: false
+    publish_null_when_lost: false
+    deskewing: true
+    deskewing_slerp: true
+    qos: 2
+    qos_imu: 2
+    scan_voxel_size: 0.05
+    scan_normal_k: 5
+
+    Odom/Strategy: "0"
+    Odom/Holonomic: "false"
+    Odom/ResetCountdown: "5"
+    OdomF2M/ScanMaxSize: "3000"
+    OdomF2M/ScanSubtractRadius: "0.05"
+
+    Reg/Strategy: "1"
+    Reg/Force3DoF: "true"
+
+    Icp/Strategy: "1"
+    Icp/PointToPlane: "true"
+    Icp/PointToPlaneMinComplexity: "0.02"
+    Icp/MaxCorrespondenceDistance: "0.15"
+    Icp/CorrespondenceRatio: "0.20"
+    Icp/OutlierRatio: "0.70"
+    Icp/Iterations: "20"
+    Icp/MaxTranslation: "0.4"
+
+rtabmap:
+  ros__parameters:
+    use_sim_time: false
+    frame_id: base_link
+    odom_frame_id: ""
+    map_frame_id: map
+    publish_tf: true
+    approx_sync: true
+    odom_sensor_sync: true
+    topic_queue_size: 10
+    sync_queue_size: 10
+
+    subscribe_depth: false
+    subscribe_rgb: false
+    subscribe_rgbd: false
+    subscribe_stereo: false
+    subscribe_odom: true
+    subscribe_scan: true
+    subscribe_scan_cloud: false
+
+    # SensorDataQoS (2 = Best Effort) for LiDAR/depth/IMU and /rtabmap/icp_odom.
+    qos_scan: 2
+    qos_imu: 2
+    qos_odom: 2
+
+    # Registration and loop closure (2D LiDAR Point-to-Plane ICP in 3-DoF; 6-DoF overrides to fused cloud).
+    Optimizer/Strategy: "1"
+    Optimizer/Robust: "true"
+    Optimizer/GravitySigma: "0"
+    Reg/Strategy: "1"
+    Reg/Force3DoF: "true"
+    RGBD/ForceOdom3DoF: "true"
+    Kp/MaxFeatures: "-1"
+
+    RGBD/NeighborLinkRefining: "true"
+    RGBD/ProximityBySpace: "true"
+    RGBD/ProximityPathMaxNeighbors: "5"
+    RGBD/ProximityMergedScanCovFactor: "100.0"
+    RGBD/AngularUpdate: "0.2"
+    RGBD/LinearUpdate: "0.2"
+    RGBD/OptimizeMaxError: "2.0"
+    Rtabmap/DetectionRate: "1.0"
+
+    Icp/Strategy: "1"
+    Icp/VoxelSize: "0.05"
+    Icp/MaxCorrespondenceDistance: "0.15"
+    Icp/CorrespondenceRatio: "0.45"
+    Icp/OutlierRatio: "0.70"
+    Icp/Iterations: "20"
+    Icp/PointToPlane: "true"
+
+    # 3D OctoMap + projected 2D /map occupancy grid.
+    Grid/Sensor: "0"
+    Grid/3D: "true"
+    Grid/CellSize: "0.05"
+    Grid/RangeMin: "0.15"
+    Grid/RangeMax: "12.0"
+    Grid/RayTracing: "true"
+    Grid/NormalsSegmentation: "false"
+    Grid/MaxObstacleHeight: "1.5"
+
+    Mem/IncrementalMemory: "true"
+    Mem/InitWMWithAllNodes: "false"
+    Mem/NotLinkedNodesKept: "false"
+
+point_cloud_xyz:
+  ros__parameters:
+    use_sim_time: false
+    # Orbbec Astra S accurate depth window (0.45 m to 2.0 m).
+    min_depth: 0.45
+    max_depth: 2.0
+    decimation: 4
+    voxel_size: 0.05
+    approx_sync: true
+    qos: 2
+    qos_camera_info: 2
+
+point_cloud_aggregator:
+  ros__parameters:
+    use_sim_time: false
+    count: 2
+    fixed_frame_id: odom
+    frame_id: base_link
+    approx_sync: true
+    approx_sync_max_interval: 0.05
+    xyz_output: true
+    qos: 2
+
+icp_odom_tf_broadcaster:
+  ros__parameters:
+    use_sim_time: false
+    odom_frame_id: icp_odom
+    child_frame_id: odom
+    base_frame_id: base_link
+    publish_rate_hz: 20.0
+    tf_tolerance: 0.05
+    wait_for_transform: 0.05

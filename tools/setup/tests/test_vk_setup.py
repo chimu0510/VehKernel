@@ -1554,8 +1554,12 @@ def test_companion_with_navigation_check_pass_and_fail():
         == 1
     )
     assert "[FAIL] pkg:ros-jazzy-navigation2:" in bad_env.output
+    assert "[FAIL] pkg:ros-jazzy-rtabmap-ros:" in bad_env.output
+    assert "[FAIL] pkg:ros-jazzy-foxglove-bridge:" in bad_env.output
     assert "[FAIL] cmd:vcs:" in bad_env.output
     assert "[FAIL] companion:navigation-build:" in bad_env.output
+    assert "ros-jazzy-rtabmap-ros" in vk_setup.COMPANION_NAV_PACKAGES
+    assert "ros-jazzy-foxglove-bridge" in vk_setup.COMPANION_NAV_PACKAGES
 
 
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="--vehicle requires Python 3.11+ tomllib")

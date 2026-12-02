@@ -1,0 +1,140 @@
+{
+  "configById": {
+    "3D!vehkernel_3d": {
+      "cameraState": {
+        "distance": 8,
+        "perspective": true,
+        "phi": 60,
+        "targetOffset": [0, 0, 0],
+        "thetaOffset": 45,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "followTf": "base_link",
+      "scene": {
+        "backgroundColor": "#181b22",
+        "transforms": {
+          "editable": false,
+          "showLabel": false,
+          "axisScale": 0.25,
+          "lineWidth": 0
+        }
+      },
+      "layers": {
+        "vehkernel-grid": {
+          "visible": true,
+          "frameLocked": true,
+          "label": "Grid",
+          "instanceId": "vehkernel-grid",
+          "layerId": "foxglove.Grid",
+          "frameId": "map",
+          "size": 15,
+          "divisions": 30,
+          "lineWidth": 1,
+          "color": "#363c48",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "order": 1
+        }
+      },
+      "topics": {
+        "/map": {
+          "visible": true,
+          "colorMode": "map",
+          "alpha": 0.85
+        },
+        "/front_lidar/scan": {
+          "visible": true,
+          "colorMode": "flat",
+          "flatColor": "#ff6e5aff",
+          "pointSize": 4,
+          "pointShape": "circle"
+        },
+        "/local_costmap/published_footprint": {
+          "visible": true,
+          "color": "#ffc34bff",
+          "lineWidth": 0.03
+        },
+        "/plan": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 0.04,
+          "gradient": ["#40e0a8ff", "#40e0a8cc"]
+        },
+        "/lookahead_collision_arc": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 0.03,
+          "gradient": ["#60c0ffff", "#60c0ffcc"]
+        },
+        "/lookahead_point": {
+          "visible": true,
+          "color": "#60c0ffff",
+          "pointSize": 10
+        },
+        "/goal_pose": {
+          "visible": true,
+          "type": "arrow",
+          "arrowScale": [0.4, 0.08, 0.08],
+          "color": "#ff55aaff"
+        },
+        "/local_costmap/costmap": {
+          "visible": true,
+          "colorMode": "costmap",
+          "alpha": 0.4
+        },
+        "/global_costmap/costmap": {
+          "visible": false,
+          "colorMode": "costmap",
+          "alpha": 0.25
+        },
+        "/cloud_map": {
+          "visible": false
+        },
+        "/front_camera/points": {
+          "visible": false
+        }
+      },
+      "publish": {
+        "type": "pose",
+        "poseTopic": "/goal_pose",
+        "poseEstimateTopic": "/initialpose"
+      }
+    },
+    "RawMessages!vehkernel_status": {
+      "topicPath": "/vehkernel/vehicle_status",
+      "diffEnabled": false
+    },
+    "CallService!vehkernel_mode": {
+      "serviceName": "/vehkernel/set_mode",
+      "layout": "vertical"
+    },
+    "CallService!vehkernel_arm": {
+      "serviceName": "/vehkernel/arm",
+      "layout": "vertical"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "first": "3D!vehkernel_3d",
+    "second": {
+      "direction": "column",
+      "first": "RawMessages!vehkernel_status",
+      "second": {
+        "direction": "column",
+        "first": "CallService!vehkernel_mode",
+        "second": "CallService!vehkernel_arm",
+        "splitPercentage": 50
+      },
+      "splitPercentage": 40
+    },
+    "splitPercentage": 75
+  }
+}

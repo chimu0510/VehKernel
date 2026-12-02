@@ -72,11 +72,36 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("map", default_value="", description="Override map name or YAML path"),
         DeclareLaunchArgument("params_file", default_value="", description="Optional user Nav2 YAML overrides"),
         DeclareLaunchArgument("use_sim_time", default_value="false", description="Use /clock simulation time"),
+        DeclareLaunchArgument(
+            "rtabmap_6dof",
+            default_value="false",
+            description="Disable 3-DoF constraint in RTAB-Map (Reg/Force3DoF=false)",
+        ),
+        DeclareLaunchArgument(
+            "elevator_monitor",
+            default_value="false",
+            description="Launch elevator_monitor node alongside rtabmap",
+        ),
+        DeclareLaunchArgument(
+            "elevator_monitor_dry_run",
+            default_value="true",
+            description="Run elevator_monitor in dry-run mode without mutating RTAB-Map",
+        ),
         DeclareLaunchArgument("autostart", default_value="true", description="Autostart Nav2 lifecycle nodes"),
         DeclareLaunchArgument("bridge", default_value="false", description="Also launch vehkernel_bridge"),
         DeclareLaunchArgument("bridge_transport", default_value="udp", description="Bridge Link transport"),
         DeclareLaunchArgument("bridge_serial_device", default_value="/dev/ttyACM0", description="Bridge serial device"),
         DeclareLaunchArgument("bridge_udp_port", default_value="15600", description="Bridge UDP port"),
+        DeclareLaunchArgument(
+            "foxglove",
+            default_value="false",
+            description="Also launch foxglove_bridge WebSocket server for remote visualization",
+        ),
+        DeclareLaunchArgument(
+            "foxglove_port",
+            default_value="8765",
+            description="WebSocket port for foxglove_bridge",
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(bringup_launch / "description.launch.py")),
             launch_arguments={"vehicle": vehicle, "use_sim_time": use_sim_time}.items(),
@@ -93,6 +118,9 @@ def generate_launch_description() -> LaunchDescription:
                 "mode": mode,
                 "map": map_arg,
                 "use_sim_time": use_sim_time,
+                "rtabmap_6dof": LaunchConfiguration("rtabmap_6dof"),
+                "elevator_monitor": LaunchConfiguration("elevator_monitor"),
+                "elevator_monitor_dry_run": LaunchConfiguration("elevator_monitor_dry_run"),
             }.items(),
         ),
         OpaqueFunction(function=_nav2_setup),
@@ -103,6 +131,14 @@ def generate_launch_description() -> LaunchDescription:
                 "transport": LaunchConfiguration("bridge_transport"),
                 "serial_device": LaunchConfiguration("bridge_serial_device"),
                 "udp_port": LaunchConfiguration("bridge_udp_port"),
+            }.items(),
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(bringup_launch / "foxglove.launch.py")),
+            condition=IfCondition(LaunchConfiguration("foxglove")),
+            launch_arguments={
+                "port": LaunchConfiguration("foxglove_port"),
+                "use_sim_time": use_sim_time,
             }.items(),
         ),
     ])

@@ -68,6 +68,8 @@ COMPANION_NAV_PACKAGES: tuple[str, ...] = (
     "ros-jazzy-navigation2",
     "ros-jazzy-nav2-bringup",
     "ros-jazzy-slam-toolbox",
+    "ros-jazzy-rtabmap-ros",
+    "ros-jazzy-foxglove-bridge",
     "ros-jazzy-robot-state-publisher",
     "ros-jazzy-nav2-map-server",
     "ros-jazzy-nav2-amcl",

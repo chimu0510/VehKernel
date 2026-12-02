@@ -81,7 +81,7 @@ def test_all_shipped_sensor_descriptors_load_cleanly() -> None:
 def test_all_shipped_localization_descriptors_load_cleanly() -> None:
     loc_dir = _PKG_ROOT / "localization"
     files = sorted(loc_dir.glob("*.toml"))
-    assert {f.stem for f in files} >= {"amcl", "none", "slam_toolbox"}
+    assert {f.stem for f in files} >= {"amcl", "none", "rtabmap", "slam_toolbox"}
     for path in files:
         desc = load_localization_descriptor(path)
         assert desc.backend == path.stem
@@ -243,3 +243,391 @@ def test_merged_nav2_params_and_write_temp_yaml_emit_no_aliases(monkeypatch: pyt
         "a": [0.1, 0.2],
         "b": [0.1, 0.2],
     }
+
+
+def test_rtabmap_descriptor_and_params_yaml() -> None:
+    yaml = pytest.importorskip("yaml")
+    desc = load_localization_descriptor(_PKG_ROOT / "localization" / "rtabmap.toml")
+    assert desc.backend == "rtabmap"
+    assert desc.modes == ("mapping", "localization")
+    assert desc.default_mode == "mapping"
+    assert desc.requires_map == ("localization",)
+    assert desc.package == "rtabmap_slam"
+    assert desc.python_launch == "rtabmap"
+    assert desc.params_file == "rtabmap.yaml"
+
+    by_class = {rule.sensor_class: rule for rule in desc.required_sensors}
+    assert by_class["lidar_2d"].role == "slam"
+    assert by_class["lidar_2d"].min_count == 1
+    assert by_class["lidar_2d"].max_count == 1
+    assert by_class["depth_camera"].role == "obstacle"
+    assert by_class["depth_camera"].min_count == 0
+    assert by_class["depth_camera"].max_count == 1
+
+    params_path = _PKG_ROOT / "localization" / "rtabmap.yaml"
+    assert params_path.is_file()
+    data = yaml.safe_load(params_path.read_text(encoding="utf-8"))
+
+    icp = data["icp_odometry"]["ros__parameters"]
+    assert icp["frame_id"] == "base_link"
+    assert icp["odom_frame_id"] == "icp_odom"
+    assert icp["guess_frame_id"] == "odom"
+    assert icp["publish_tf"] is False
+    assert icp["publish_null_when_lost"] is False
+    assert icp["deskewing"] is True
+    assert icp["deskewing_slerp"] is True
+    assert icp["scan_voxel_size"] == 0.05
+    assert icp["scan_normal_k"] == 5
+    assert icp["Odom/Strategy"] == "0"
+    assert icp["Odom/ResetCountdown"] == "5"
+    assert icp["OdomF2M/ScanMaxSize"] == "3000"
+    assert icp["Reg/Strategy"] == "1"
+    assert icp["Reg/Force3DoF"] == "true"
+    assert icp["Icp/PointToPlane"] == "true"
+    assert icp["Icp/PointToPlaneMinComplexity"] == "0.02"
+    assert icp["Icp/Iterations"] == "20"
+    assert icp["Icp/MaxTranslation"] == "0.4"
+    assert not any(
+        k.startswith(("RGBD/", "Grid/", "Mem/", "Optimizer/", "Kp/", "Vis/"))
+        for k in icp
+    )
+
+    rt = data["rtabmap"]["ros__parameters"]
+    assert rt["Reg/Force3DoF"] == "true"
+    assert rt["Optimizer/Strategy"] == "1"
+    assert rt["Optimizer/Robust"] == "true"
+    assert rt["Optimizer/GravitySigma"] == "0"
+    assert rt["RGBD/NeighborLinkRefining"] == "true"
+    assert rt["RGBD/ProximityBySpace"] == "true"
+    assert rt["RGBD/ProximityPathMaxNeighbors"] == "5"
+    assert rt["RGBD/ProximityMergedScanCovFactor"] == "100.0"
+    assert rt["RGBD/OptimizeMaxError"] == "2.0"
+    assert rt["Icp/CorrespondenceRatio"] == "0.45"
+    assert rt["Icp/OutlierRatio"] == "0.70"
+    assert rt["Icp/Iterations"] == "20"
+    assert rt["Icp/PointToPlane"] == "true"
+    assert rt["Mem/NotLinkedNodesKept"] == "false"
+    assert rt["Grid/CellSize"] == "0.05"
+    assert rt["Grid/3D"] == "true"
+    assert rt["Grid/NormalsSegmentation"] == "false"
+    assert rt["Grid/MaxObstacleHeight"] == "1.5"
+    assert rt["publish_tf"] is True
+    assert rt["odom_frame_id"] == ""
+    assert rt["subscribe_odom"] is True
+    assert rt["odom_sensor_sync"] is True
+    assert rt["qos_odom"] == 2
+    assert rt["map_frame_id"] == "map"
+    assert rt["frame_id"] == "base_link"
+    assert rt["subscribe_depth"] is False
+    assert rt["subscribe_rgb"] is False
+    assert rt["subscribe_scan"] is True
+    assert rt["subscribe_scan_cloud"] is False
+
+    xyz = data["point_cloud_xyz"]["ros__parameters"]
+    assert xyz["min_depth"] == 0.45
+    assert xyz["max_depth"] == 2.0
+
+    agg = data["point_cloud_aggregator"]["ros__parameters"]
+    assert agg["count"] == 2
+    assert agg["fixed_frame_id"] == "odom"
+    assert agg["frame_id"] == "base_link"
+    assert agg["approx_sync_max_interval"] == 0.05
+
+    tf_bc = data["icp_odom_tf_broadcaster"]["ros__parameters"]
+    assert tf_bc["use_sim_time"] is False
+    assert tf_bc["odom_frame_id"] == "icp_odom"
+    assert tf_bc["child_frame_id"] == "odom"
+    assert tf_bc["base_frame_id"] == "base_link"
+    assert tf_bc["publish_rate_hz"] == 20.0
+    assert tf_bc["tf_tolerance"] == 0.05
+    assert tf_bc["wait_for_transform"] == 0.05
+
+
+def test_rtabmap_launch_override_with_wheeltec_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("ament_index_python")
+    from vehkernel_bringup import launch_helpers
+
+    monkeypatch.setattr(launch_helpers, "package_share_dir", lambda: _PKG_ROOT)
+    mapping = launch_helpers.load_vehicle_profile(
+        "wheeltec-4wd-diff",
+        localization_override="rtabmap",
+        mode_override="mapping",
+    )
+    assert mapping.localization.backend == "rtabmap"
+    assert mapping.localization.mode == "mapping"
+
+    loc = launch_helpers.load_vehicle_profile(
+        "wheeltec-4wd-diff",
+        localization_override="rtabmap",
+        mode_override="localization",
+        map_override="lab_floor",
+    )
+    assert loc.localization.backend == "rtabmap"
+    assert loc.localization.mode == "localization"
+    assert loc.localization.map == "lab_floor"
+
+    with pytest.raises(ValueError, match="requires a non-empty map"):
+        launch_helpers.load_vehicle_profile(
+            "wheeltec-4wd-diff",
+            localization_override="rtabmap",
+            mode_override="localization",
+            map_override="",
+        )
+
+
+def test_scan_to_cloud_pure_python_projection() -> None:
+    import math
+    import struct
+
+    pytest.importorskip("rclpy")
+    sensor_msgs = pytest.importorskip("sensor_msgs.msg")
+    from vehkernel_bringup.scan_to_cloud import laser_scan_to_point_cloud2
+
+    scan = sensor_msgs.LaserScan()
+    scan.header.frame_id = "front_lidar_link"
+    scan.angle_min = 0.0
+    scan.angle_increment = math.pi / 2
+    scan.range_min = 0.1
+    scan.range_max = 10.0
+    scan.ranges = [1.0, float("inf"), 2.0, 0.05]
+
+    cloud = laser_scan_to_point_cloud2(scan)
+    assert cloud.header.frame_id == "front_lidar_link"
+    assert cloud.width == 2
+    assert cloud.height == 1
+    assert cloud.point_step == 16
+    assert cloud.row_step == 32
+    assert len(cloud.data) == cloud.row_step * cloud.height
+    x0, y0, z0 = struct.unpack_from("<fff", cloud.data, 0)
+    x1, y1, z1 = struct.unpack_from("<fff", cloud.data, 16)
+    assert math.isclose(x0, 1.0, abs_tol=1e-6)
+    assert math.isclose(y0, 0.0, abs_tol=1e-6)
+    assert z0 == 0.0
+    assert math.isclose(x1, -2.0, abs_tol=1e-6)
+    assert math.isclose(y1, 0.0, abs_tol=1e-5)
+    assert z1 == 0.0
+
+
+def test_rtabmap_launch_includes_icp_odometry_3dof_and_6dof(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util
+
+    yaml = pytest.importorskip("yaml")
+    pytest.importorskip("launch")
+    pytest.importorskip("launch_ros")
+    pytest.importorskip("ament_index_python")
+    from vehkernel_bringup import launch_helpers
+
+    monkeypatch.setattr(launch_helpers, "package_share_dir", lambda: _PKG_ROOT)
+    spec = importlib.util.spec_from_file_location(
+        "localization_launch_mod",
+        _PKG_ROOT / "launch" / "localization.launch.py",
+    )
+    assert spec is not None and spec.loader is not None
+    launch_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launch_mod)
+
+    class _MockContext:
+        def __init__(self, args: dict[str, str]) -> None:
+            self.launch_configurations = args
+
+        def perform_substitution(self, sub: Any) -> str:
+            return sub.perform(self)
+
+    for is_6dof, sim_time, elev_mon in ((False, False, False), (True, True, True)):
+        ctx = _MockContext({
+            "vehicle": "wheeltec-4wd-diff",
+            "localization": "rtabmap",
+            "mode": "mapping",
+            "map": "",
+            "use_sim_time": "true" if sim_time else "false",
+            "rtabmap_6dof": "true" if is_6dof else "false",
+            "elevator_monitor": "true" if elev_mon else "false",
+            "elevator_monitor_dry_run": "true",
+            "params_file": "",
+        })
+        actions = launch_mod._launch_setup(ctx)
+        names = [a._Node__node_name for a in actions]
+        by_name = {a._Node__node_name: a for a in actions}
+        expected_nodes = {"icp_odometry", "icp_odom_tf_broadcaster", "rtabmap"}
+        if is_6dof:
+            expected_nodes |= {"scan_to_cloud", "point_cloud_xyz", "point_cloud_aggregator"}
+        if elev_mon:
+            expected_nodes.add("elevator_monitor")
+        assert set(by_name) == expected_nodes
+        assert names.index("icp_odom_tf_broadcaster") == names.index("icp_odometry") + 1
+        def _remaps(node: Any) -> dict[str, str]:
+            return {src[0].text: dst[0].text for src, dst in node._Node__remappings}
+
+        icp_node = by_name["icp_odometry"]
+        icp_remaps = _remaps(icp_node)
+        assert icp_remaps["odom"] == "/rtabmap/icp_odom"
+        assert icp_remaps["imu"] == "/imu/data"
+        if is_6dof:
+            assert icp_remaps["scan_cloud"] == "/rtabmap/scan_cloud"
+        else:
+            assert icp_remaps["scan"] == "/front_lidar/scan"
+
+        tf_bc_node = by_name["icp_odom_tf_broadcaster"]
+        assert tf_bc_node._Node__package == "vehkernel_bringup"
+        assert tf_bc_node._Node__node_executable == "icp_odom_tf_broadcaster"
+        assert _remaps(tf_bc_node)["odom"] == "/rtabmap/icp_odom"
+
+        rt_node = by_name["rtabmap"]
+        rt_remaps = _remaps(rt_node)
+        assert rt_remaps["odom"] == "/rtabmap/icp_odom"
+        if is_6dof:
+            assert rt_remaps["scan_cloud"] == "/rtabmap/scan_cloud"
+        else:
+            assert rt_remaps["scan"] == "/front_lidar/scan"
+
+        param_entry = rt_node._Node__parameters[0].param_file
+        params_file = Path(param_entry[0].text if isinstance(param_entry, list) else param_entry)
+        try:
+            merged = yaml.safe_load(params_file.read_text(encoding="utf-8"))
+        finally:
+            params_file.unlink(missing_ok=True)
+        assert merged["icp_odometry"]["ros__parameters"]["publish_tf"] is False
+        assert merged["icp_odometry"]["ros__parameters"]["Reg/Force3DoF"] == ("false" if is_6dof else "true")
+        assert merged["icp_odometry"]["ros__parameters"]["Icp/PointToPlane"] == ("false" if is_6dof else "true")
+        assert merged["icp_odometry"]["ros__parameters"]["deskewing"] is (not is_6dof)
+        tf_bc_params = merged["icp_odom_tf_broadcaster"]["ros__parameters"]
+        assert tf_bc_params["publish_rate_hz"] == 20.0
+        assert tf_bc_params["tf_tolerance"] == 0.05
+        assert tf_bc_params["use_sim_time"] is sim_time
+        assert merged["rtabmap"]["ros__parameters"]["Optimizer/GravitySigma"] == ("0.3" if is_6dof else "0")
+        assert merged["rtabmap"]["ros__parameters"]["Icp/PointToPlane"] == ("false" if is_6dof else "true")
+        assert merged["rtabmap"]["ros__parameters"]["RGBD/NeighborLinkRefining"] == ("false" if is_6dof else "true")
+        assert merged["rtabmap"]["ros__parameters"]["subscribe_scan"] is (not is_6dof)
+        assert merged["rtabmap"]["ros__parameters"]["subscribe_scan_cloud"] is is_6dof
+        assert merged["rtabmap"]["ros__parameters"]["odom_frame_id"] == ""
+        assert merged["rtabmap"]["ros__parameters"]["subscribe_odom"] is True
+
+
+def test_nav2_base_transform_tolerances() -> None:
+    yaml = pytest.importorskip("yaml")
+    params_path = _PKG_ROOT / "params" / "nav2_base.yaml"
+    data = yaml.safe_load(params_path.read_text(encoding="utf-8"))
+    assert data["controller_server"]["ros__parameters"]["FollowPath"]["transform_tolerance"] == 0.25
+    assert data["behavior_server"]["ros__parameters"]["transform_tolerance"] == 0.25
+
+
+def test_foxglove_bridge_params_and_layout() -> None:
+    import json
+
+    yaml = pytest.importorskip("yaml")
+    params_path = _PKG_ROOT / "params" / "foxglove_bridge.yaml"
+    assert params_path.is_file()
+    data = yaml.safe_load(params_path.read_text(encoding="utf-8"))
+    fg = data["foxglove_bridge"]["ros__parameters"]
+    assert fg["use_sim_time"] is False
+    assert fg["port"] == 8765
+    assert fg["address"] == "0.0.0.0"
+    assert fg["send_buffer_limit"] == 10000000
+    assert fg["num_threads"] == 2
+    assert fg["min_qos_depth"] == 1
+    assert fg["max_qos_depth"] == 10
+    assert fg["ignore_unresponsive_param_nodes"] is True
+    assert fg["remote_access"] is False
+    assert fg["sysinfo"] is False
+    assert "use_compression" not in fg
+    assert set(fg["capabilities"]) == {
+        "clientPublish",
+        "parameters",
+        "parametersSubscribe",
+        "services",
+        "connectionGraph",
+        "assets",
+    }
+
+    layout_path = _PKG_ROOT / "foxglove" / "navigation.json"
+    assert layout_path.is_file()
+    layout = json.loads(layout_path.read_text(encoding="utf-8"))
+    assert isinstance(layout["playbackConfig"]["speed"], (int, float))
+    assert layout["layout"]["first"] == "3D!vehkernel_3d"
+    assert layout["layout"]["splitPercentage"] == 75
+    panel_3d = layout["configById"]["3D!vehkernel_3d"]
+    assert panel_3d["followTf"] == "base_link"
+    assert panel_3d["scene"]["transforms"]["showLabel"] is False
+    assert panel_3d["scene"]["transforms"]["lineWidth"] == 0
+    assert panel_3d["layers"]["vehkernel-grid"]["layerId"] == "foxglove.Grid"
+    assert panel_3d["topics"]["/map"]["visible"] is True
+    assert panel_3d["topics"]["/local_costmap/published_footprint"]["visible"] is True
+    assert panel_3d["topics"]["/local_costmap/published_footprint"]["color"] == "#ffc34bff"
+    assert panel_3d["topics"]["/cloud_map"]["visible"] is False
+    assert panel_3d["publish"]["poseTopic"] == "/goal_pose"
+    assert panel_3d["publish"]["poseEstimateTopic"] == "/initialpose"
+    assert layout["configById"]["RawMessages!vehkernel_status"]["topicPath"] == "/vehkernel/vehicle_status"
+    assert layout["configById"]["CallService!vehkernel_mode"]["serviceName"] == "/vehkernel/set_mode"
+    assert layout["configById"]["CallService!vehkernel_arm"]["serviceName"] == "/vehkernel/arm"
+
+
+def test_foxglove_launch_and_navigation_args(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util
+
+    yaml = pytest.importorskip("yaml")
+    pytest.importorskip("launch")
+    pytest.importorskip("launch_ros")
+    pytest.importorskip("ament_index_python")
+    from launch.actions import DeclareLaunchArgument
+    from vehkernel_bringup import launch_helpers
+
+    monkeypatch.setattr(launch_helpers, "package_share_dir", lambda: _PKG_ROOT)
+
+    fg_spec = importlib.util.spec_from_file_location(
+        "foxglove_launch_mod",
+        _PKG_ROOT / "launch" / "foxglove.launch.py",
+    )
+    assert fg_spec is not None and fg_spec.loader is not None
+    fg_mod = importlib.util.module_from_spec(fg_spec)
+    fg_spec.loader.exec_module(fg_mod)
+
+    class _MockContext:
+        def __init__(self, args: dict[str, str]) -> None:
+            self.launch_configurations = args
+
+        def perform_substitution(self, sub: Any) -> str:
+            return sub.perform(self)
+
+    ctx = _MockContext({
+        "port": "9090",
+        "address": "127.0.0.1",
+        "use_sim_time": "true",
+        "params_file": "",
+    })
+    nodes = fg_mod._launch_setup(ctx)
+    assert len(nodes) == 1
+    fg_node = nodes[0]
+    assert fg_node._Node__package == "foxglove_bridge"
+    assert fg_node._Node__node_executable == "foxglove_bridge"
+    assert fg_node._Node__node_name == "foxglove_bridge"
+    param_entry = fg_node._Node__parameters[0].param_file
+    params_file = Path(param_entry[0].text if isinstance(param_entry, list) else param_entry)
+    try:
+        merged = yaml.safe_load(params_file.read_text(encoding="utf-8"))
+    finally:
+        params_file.unlink(missing_ok=True)
+    fg_params = merged["foxglove_bridge"]["ros__parameters"]
+    assert fg_params["port"] == 9090
+    assert fg_params["address"] == "127.0.0.1"
+    assert fg_params["use_sim_time"] is True
+
+    nav_spec = importlib.util.spec_from_file_location(
+        "navigation_launch_mod",
+        _PKG_ROOT / "launch" / "navigation.launch.py",
+    )
+    assert nav_spec is not None and nav_spec.loader is not None
+    nav_mod = importlib.util.module_from_spec(nav_spec)
+    nav_spec.loader.exec_module(nav_mod)
+    monkeypatch.setattr(nav_mod, "package_share_dir", lambda: _PKG_ROOT)
+    monkeypatch.setattr(nav_mod, "get_package_share_directory", lambda pkg: str(_BRIDGE_ROOT / pkg))
+    nav_ld = nav_mod.generate_launch_description()
+    declared = {
+        entity.name: entity.default_value[0].text
+        for entity in nav_ld.entities
+        if isinstance(entity, DeclareLaunchArgument)
+    }
+    assert declared["foxglove"] == "false"
+    assert declared["foxglove_port"] == "8765"
+    assert declared["elevator_monitor"] == "false"
+    assert declared["elevator_monitor_dry_run"] == "true"
+

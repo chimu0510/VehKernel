@@ -146,6 +146,7 @@ jobs:
                 clang-tidy \
                 python3-pytest \
                 python3-yaml \
+                ros-jazzy-foxglove-bridge \
                 ros-jazzy-launch-testing \
                 ros-jazzy-launch-testing-ament-cmake \
                 ros-jazzy-launch-testing-ros \
@@ -154,11 +155,12 @@ jobs:
                 ros-jazzy-nav2-lifecycle-manager \
                 ros-jazzy-nav2-map-server \
                 ros-jazzy-robot-state-publisher \
+                ros-jazzy-rtabmap-ros \
                 ros-jazzy-slam-toolbox \
                 ros-jazzy-tf2-ros
               colcon build --packages-up-to vehkernel_bridge vehkernel_bringup vehkernel_calibrate --cmake-args -DVK_CLANG_TIDY=ON
               source install/setup.bash
-              colcon test --packages-select vehkernel_bridge vehkernel_bringup vehkernel_calibrate --ctest-args --repeat until-pass:2
+              colcon test --packages-select vehkernel_bridge vehkernel_nav_behaviors vehkernel_bringup vehkernel_calibrate --ctest-args --repeat until-pass:2
               colcon test-result --verbose
             '
 

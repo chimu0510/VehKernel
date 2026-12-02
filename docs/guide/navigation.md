@@ -14,6 +14,7 @@ Vehkernel runs Nav2, localization, and sensor drivers on the companion computer 
 - **Sensor Model** (`bridge/vehkernel_bringup/sensors/<model>.toml`): defines the ROS2 driver package, executable, parameter template, topic remappings, and `apt_deps`. Shipped models are `lslidar-n10p` and `orbbec-astra-s`.
 - **Localization Backend** (`bridge/vehkernel_bringup/localization/<backend>.toml`): publishes the `map` -> `odom` transform and `/map`:
   - `slam_toolbox`: online SLAM (`mode = "mapping"`) or localization against a serialized pose-graph (`mode = "localization"`). Consumes a `lidar_2d` sensor with the `slam` role.
+  - `rtabmap`: 3D/2D SLAM (`mode = "mapping"`) or localization against a saved RTAB-Map database (`mode = "localization"`). Consumes a `lidar_2d` sensor with the `slam` role and an optional `depth_camera` with the `obstacle` role (clipped to 0.45–2.0 m for the Orbbec Astra S). `rtabmap_odom/icp_odometry` runs Frame-to-Map (F2M) 2D Point-to-Plane ICP odometry on the `lidar_2d` scan (with `deskewing: true` using `time_increment` and `odom` as initial guess, `publish_tf: false`, publishing `/rtabmap/icp_odom`), `icp_odom_tf_broadcaster` publishes future-dated `icp_odom` -> `odom` at 20 Hz, and `rtabmap` subscribes to `/rtabmap/icp_odom` and publishes `map` -> `icp_odom` (preserving the Bridge's `odom` -> `base_link` TF untouched). In default 3-DoF mode, `rtabmap` registers directly on `/<lidar>/scan` with Point-to-Plane ICP and robust g2o optimization (while `depth_camera` still feeds Nav2's `voxel_layer`). In optional 6-DoF mode (`rtabmap_6dof:=true` with `/imu/data` gravity constraints), `scan_to_cloud`, `point_cloud_xyz`, and `point_cloud_aggregator` fuse the LiDAR and depth camera into `/rtabmap/scan_cloud` for 3D `/cloud_map` and a fused 2D `/map` occupancy grid.
   - `amcl`: `nav2_map_server` + `nav2_amcl` on a saved occupancy grid. Consumes a `lidar_2d` sensor with the `localization` role.
   - `none`: static `map` -> `odom` identity transform and `nav2_map_server` with an empty map (used for SITL and odometry-only dry-runs).
 
@@ -35,7 +36,7 @@ tools/setup/vk_setup.py --role companion --yes \
   --build-bridge
 ```
 
-This installs Nav2, `slam_toolbox`, `robot_state_publisher`, `nav2_map_server`, `nav2_amcl`, `python3-vcstool`, and sensor `apt_deps`, imports [`bridge/vehkernel.repos`](../../bridge/vehkernel.repos) into `~/vk_ws/src`, writes `/etc/udev/rules.d/99-vehkernel-sensors.rules` (leaving `/etc/udev/rules.d/99-vehkernel.rules` for the C50C Link untouched), ensures `dialout` and `plugdev` group membership, and builds `vehkernel_msgs`, `vehkernel_bridge`, `vehkernel_bringup`, and the sensor drivers.
+This installs Nav2, `slam_toolbox`, `rtabmap_ros`, `ros-jazzy-foxglove-bridge`, `robot_state_publisher`, `nav2_map_server`, `nav2_amcl`, `python3-vcstool`, and sensor `apt_deps`, imports [`bridge/vehkernel.repos`](../../bridge/vehkernel.repos) into `~/vk_ws/src`, writes `/etc/udev/rules.d/99-vehkernel-sensors.rules` (leaving `/etc/udev/rules.d/99-vehkernel.rules` for the C50C Link untouched), ensures `dialout` and `plugdev` group membership, and builds `vehkernel_msgs`, `vehkernel_bridge`, `vehkernel_bringup`, and the sensor drivers.
 
 Log out and log back in if `dialout` or `plugdev` was added, then verify:
 
@@ -56,6 +57,27 @@ Install RViz2, the Nav2 RViz plugins (`ros-jazzy-nav2-rviz-plugins`), and `teleo
 tools/setup/vk_setup.py --role desktop --yes
 tools/setup/vk_setup.py --role desktop --check
 ```
+
+### Remote visualization options
+
+Choose between **Foxglove Bridge** (WebSocket/TCP) and **native RViz2** (DDS):
+
+- **Option A — Foxglove Bridge + Lichtblick / Foxglove Studio (recommended over Wi-Fi and when switching networks)**: runs `foxglove_bridge` on the companion computer (`ws://<companion-ip>:8765`). Because traffic uses TCP congestion control with lazy topic subscription, it needs zero cross-host DDS reconfiguration when changing Wi-Fi, Ethernet, or hotspots, and even works with `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` on the companion computer.
+  - Integrated with navigation:
+    ```bash
+    ros2 launch vehkernel_bringup navigation.launch.py \
+      vehicle:=wheeltec-4wd-diff \
+      localization:=rtabmap \
+      mode:=mapping \
+      foxglove:=true
+    ```
+    (Pass `foxglove_port:=<port>` to override the default `8765`.)
+  - Standalone (useful alongside `sensors.launch.py` or `vk_calibrate`):
+    ```bash
+    ros2 launch vehkernel_bringup foxglove.launch.py
+    ```
+  - Client: connect [Lichtblick](https://github.com/lichtblick-suite/lichtblick) (open-source fork) or Foxglove Studio to `ws://<companion-ip>:8765` and import [`bridge/vehkernel_bringup/foxglove/navigation.json`](../../bridge/vehkernel_bringup/foxglove/navigation.json) (2D/3D map, LiDAR, TF, Nav2 `/goal_pose` and `/initialpose`, `/vehkernel/vehicle_status`, and `/vehkernel/set_mode`; heavy topics such as `/cloud_map` and costmaps are disabled by default).
+- **Option B — Native RViz2 over CycloneDDS**: best when you want full `nav2_rviz_plugins` action feedback, cancel, and waypoint panels or cross-host ROS2 CLI (`rviz2 -d bridge/vehkernel_bringup/rviz/navigation.rviz`).
 
 ## Bring-up workflows
 
@@ -123,9 +145,32 @@ source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/s
 ros2 run vehkernel_bringup save_map office
 ```
 
-### 3. Hardware localization and autonomous navigation
+### 3. Hardware 3D/2D mapping (`rtabmap`)
 
-Launch in localization mode with `slam_toolbox` or `amcl`, passing the saved map name:
+To build a 3D map (`/cloud_map` and OctoMap) alongside a fused 2D `/map` occupancy grid using `rtabmap`:
+
+```bash
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
+ros2 launch vehkernel_bringup navigation.launch.py \
+  vehicle:=wheeltec-4wd-diff \
+  localization:=rtabmap \
+  mode:=mapping
+```
+
+In `mapping` mode without `map:=`, `/rtabmap` initializes a fresh active database at `~/.local/share/vehkernel/rtabmap_active.db` (`--delete_db_on_start`). `rtabmap_odom/icp_odometry` runs Frame-to-Map (F2M) 2D Point-to-Plane ICP odometry on `/front_lidar/scan` (with `deskewing: true` and `odom` as initial guess, `publish_tf: false`) and publishes `/rtabmap/icp_odom`, while `icp_odom_tf_broadcaster` publishes future-dated `icp_odom -> odom` at 20 Hz, forming the `map -> icp_odom -> odom -> base_link` TF chain (`odom -> base_link` stays owned by the Bridge). In default 3-DoF mode, `rtabmap` registers directly on `/front_lidar/scan` with Point-to-Plane ICP and robust optimization (`Optimizer/Robust: "true"`), avoiding depth-cloud CPU overhead on the Raspberry Pi 5 while `/front_camera/points` continues feeding Nav2's `voxel_layer`. When `rtabmap_6dof:=true` is passed and a `depth_camera` with the `obstacle` role is present, `point_cloud_xyz` clips `/front_camera/depth/image_raw` to `0.45–2.0` m and `scan_to_cloud` + `point_cloud_aggregator` fuse it with `/front_lidar/scan` into `/rtabmap/scan_cloud` for 3D `/cloud_map` and fused 2D `/map`. `Mem/NotLinkedNodesKept: "false"` prevents stationary nodes from bloating the database.
+
+Save both the 3D RTAB-Map database (`rtabmap.db`) and the fused 2D Nav2 occupancy grid (`map.yaml`, `map.pgm`) under `~/.local/share/vehkernel/maps/<name>/`:
+
+```bash
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
+ros2 run vehkernel_bringup save_map office
+```
+
+By default `--backend auto` probes live ROS2 services for `/rtabmap/backup` or `/slam_toolbox/serialize_map`. You can also pass `--backend rtabmap` explicitly, or save an existing database offline with `--rtabmap-db <path>` (which skips the `/rtabmap/backup` call). Saving `map.yaml` and `map.pgm` alongside `rtabmap.db` allows `amcl` and Nav2 to reuse the same 3D-fused 2D grid.
+
+### 4. Hardware localization and autonomous navigation
+
+Launch in localization mode with `rtabmap`, `slam_toolbox`, or `amcl`, passing the saved map name:
 
 ```bash
 source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
@@ -135,7 +180,25 @@ ros2 launch vehkernel_bringup navigation.launch.py \
   map:=office
 ```
 
+For `rtabmap` localization against `~/.local/share/vehkernel/maps/office/rtabmap.db` (sets `Mem/IncrementalMemory="false"` and `Mem/InitWMWithAllNodes="true"`):
+
+```bash
+source ~/.bashrc && source /opt/ros/jazzy/setup.bash && source ~/vk_ws/install/setup.bash
+ros2 launch vehkernel_bringup navigation.launch.py \
+  vehicle:=wheeltec-4wd-diff \
+  localization:=rtabmap \
+  mode:=localization \
+  map:=office
+```
+
 For `slam_toolbox` localization instead of `amcl`, pass `localization:=slam_toolbox mode:=localization map:=office`.
+
+> **3-DoF vs 6-DoF in `rtabmap`**: `rtabmap` defaults to 3-DoF (`Reg/Force3DoF="true"`, `RGBD/ForceOdom3DoF="true"`, `Optimizer/GravitySigma="0"`) with F2M 2D Point-to-Plane `icp_odometry` and `rtabmap` both registering directly on `/<lidar>/scan`. For ramps or 3D cloud testing, launch `localization.launch.py` with `rtabmap_6dof:=true` (which spawns `scan_to_cloud` + `point_cloud_xyz` + `point_cloud_aggregator`, switches `icp_odometry` and `rtabmap` to 3D `/rtabmap/scan_cloud` when a `depth_camera` is present, and enables `/imu/data` gravity constraints with `Optimizer/GravitySigma="0.3"`), or pass `params_file:=<path>` overriding `Reg/Force3DoF` and `RGBD/ForceOdom3DoF` to `"false"`.
+>
+> **Multi-floor buildings and elevators**: The C50C V1.1 hardware has no barometer, and MCU/Bridge `/odom` clamps `z = 0`. Naive double-integration of `accel_z` drifts rapidly (~15 m over 20 s from static bias), so `rtabmap` cannot separate identical floor plans by continuous Z estimation alone. Instead, use the companion-side `elevator_monitor` node (`elevator_monitor:=true`, `elevator_monitor_dry_run:=true` by default) to detect stationary `/imu/data` `accel_z` elevator pulses and pause/split RTAB-Map sessions (`/rtabmap/pause`, `/rtabmap/trigger_new_map`, `/rtabmap/resume`) across floors. Before disabling dry-run (`elevator_monitor_dry_run:=false`), record an elevator test bag to validate thresholds:
+> ```bash
+> ros2 bag record /imu/data /odom /rtabmap/icp_odom /front_lidar/scan
+> ```
 
 In RViz2 on the desktop (`rviz2 -d bridge/vehkernel_bringup/rviz/navigation.rviz`):
 
@@ -166,9 +229,9 @@ See [Configuration and code generation](configuration-and-codegen.md) for the br
 
 ## Network and DDS tuning (Wi-Fi)
 
-When monitoring or teleoperating the companion computer over Wi-Fi, three host-level settings keep `/odom` and `/tf` steady at 50 Hz with low latency (< 20 ms) instead of stuttering or dropping packets ([Troubleshooting](troubleshooting.md#rviz2-stutters-freezes-and-teleports-over-wi-fi)):
+When monitoring or teleoperating the companion computer over Wi-Fi, four host-level settings keep `/odom` and `/tf` steady at 50 Hz with low latency (< 20 ms) and prevent CycloneDDS reliable-retransmission storms from saturating the link during SLAM mapping ([Troubleshooting](troubleshooting.md#rviz2-stutters-freezes-and-teleports-over-wi-fi)):
 
-1. **Disable Wi-Fi power save on the companion computer** (Ubuntu on Raspberry Pi 5 enables `Power save: on` by default, buffering UDP frames in sleep intervals):
+1. **Disable Wi-Fi power save permanently** (Ubuntu on Raspberry Pi 5 and desktop laptops enables `Power save: on` by default, buffering UDP frames in sleep intervals):
    ```bash
    sudo iw dev wlan0 set power_save off
    sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf << 'EOF'
@@ -177,7 +240,11 @@ When monitoring or teleoperating the companion computer over Wi-Fi, three host-l
    EOF
    sudo systemctl restart NetworkManager
    ```
-   Verify with `iw dev wlan0 get power_save` (expected: `Power save: off`).
+   Verify with `iw dev wlan0 get power_save` (expected: `Power save: off`). On a desktop connecting over Wi-Fi or hosting a Wi-Fi hotspot, apply the same `wifi-powersave-off.conf` using its wireless interface (for example `wlp7s0`). When hosting a laptop Wi-Fi hotspot, prefer 5 GHz (for example channel 36) over congested 2.4 GHz:
+   ```bash
+   nmcli connection modify <hotspot-name> 802-11-wireless.band a 802-11-wireless.channel 36
+   nmcli connection up <hotspot-name>
+   ```
 
 2. **Raise Linux UDP socket buffers on both the companion computer and desktop** (the 208 KB kernel default drops fragmented ROS2 messages under load):
    ```bash
@@ -190,7 +257,7 @@ When monitoring or teleoperating the companion computer over Wi-Fi, three host-l
    sudo sysctl --system
    ```
 
-3. **Switch both machines to CycloneDDS with unicast topic traffic** (`AllowMulticast=spdp` keeps discovery automatic while forcing `/odom`, `/tf`, `/front_lidar/scan`, and `/map` over Wi-Fi unicast with hardware ACK retries):
+3. **Switch both machines to CycloneDDS with pinned interface, explicit peer, and anti-storm throttling** (`AllowMulticast=spdp` with `<Peers>` forces topic traffic over Wi-Fi unicast and keeps discovery reliable on multi-homed hosts; the `<Internal>` limits prevent fragmented `/map` or point-cloud retries from starving SSH):
    ```bash
    sudo apt update && sudo apt install -y ros-jazzy-rmw-cyclonedds-cpp
    mkdir -p ~/.config/vehkernel
@@ -199,24 +266,46 @@ When monitoring or teleoperating the companion computer over Wi-Fi, three host-l
    <CycloneDDS xmlns="https://cdds.io/config">
      <Domain Id="any">
        <General>
+         <Interfaces>
+           <NetworkInterface name="<local-iface>"/>
+         </Interfaces>
          <AllowMulticast>spdp</AllowMulticast>
+         <MaxMessageSize>1400B</MaxMessageSize>
          <FragmentSize>1400B</FragmentSize>
        </General>
+       <Discovery>
+         <Peers>
+           <Peer address="<remote-peer-ip>"/>
+         </Peers>
+       </Discovery>
        <Internal>
          <SocketReceiveBufferSize min="8MB"/>
+         <AutoReschedNackDelay>200ms</AutoReschedNackDelay>
+         <RetransmitMerging>adaptive</RetransmitMerging>
+         <MaxQueuedRexmitBytes>512kB</MaxQueuedRexmitBytes>
+         <BurstSize>
+           <MaxRexmit>64kB</MaxRexmit>
+         </BurstSize>
+         <Watermarks>
+           <WhcHigh>500kB</WhcHigh>
+         </Watermarks>
        </Internal>
      </Domain>
    </CycloneDDS>
    EOF
    ```
-   Add the environment variables to `~/.bashrc` on **both** machines:
+   Replace `<local-iface>` with the machine's active interface (for example `wlan0` or `eth0` on the companion computer, `enp8s0` or `wlp7s0` on the desktop) and `<remote-peer-ip>` with the other machine's IP on the same subnet.
+
+   Add the environment variables to `~/.bashrc` on **both** machines (using the same `ROS_DOMAIN_ID`):
    ```bash
+   export ROS_DOMAIN_ID=10
    export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
    export CYCLONEDDS_URI=file://$HOME/.config/vehkernel/cyclonedds.xml
    ```
    On the **companion computer**, also add them to `~/.config/vehkernel/bridge.env` (using an absolute path, not `$HOME`) and restart the Bridge service:
    ```bash
    # Inside ~/.config/vehkernel/bridge.env:
+   ROS_DOMAIN_ID=10
    RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
    CYCLONEDDS_URI=file:///home/<user>/.config/vehkernel/cyclonedds.xml
    ```
@@ -225,7 +314,91 @@ When monitoring or teleoperating the companion computer over Wi-Fi, three host-l
    ```
    Open new shells (or `source ~/.bashrc`) on both machines before starting `navigation.launch.py` and `rviz2`.
 
-4. **Keep `Front Depth Cloud` disabled in desktop RViz2 over Wi-Fi**: `navigation.rviz` disables **Front Depth Cloud** (`/front_camera/points`) by default because each 320×240 `PointCloud2` frame is ~1.2 MB and saturates Wi-Fi airtime; on-board Nav2 `voxel_layer` obstacle avoidance continues running locally.
+4. **Reduce remote RViz2 subscriptions during mapping over Wi-Fi**: `navigation.rviz` disables **Front Depth Cloud** (`/front_camera/points`, ~1.2 MB/frame) by default while on-board Nav2 `voxel_layer` obstacle avoidance continues running locally. While mapping over Wi-Fi, also keep **Global Costmap**, **Local Costmap**, and `/cloud_map` disabled in RViz2 and subscribe only to `/map`, **Front LiDAR**, and **TF**; inspect saved 3D maps offline after `save_map`.
+
+### Switching Wi-Fi or Ethernet networks
+
+Whenever you move the companion computer or desktop between a router, Ethernet, a different Wi-Fi SSID, or a laptop Wi-Fi hotspot, update both hosts. CycloneDDS binds its unicast UDP socket to the IP address active when each process starts and does **not** re-bind automatically when an IP changes—leaving `vehkernel-bridge.service` or `ros2-daemon` on the old IP breaks both remote RViz2 discovery and local TF lookups on the companion computer.
+
+#### Profile-based switching (recommended)
+
+Use `tools/setup/vk_net.py` to manage per-network CycloneDDS profiles (`~/.config/vehkernel/networks/<profile>.xml` symlinked to `~/.config/vehkernel/cyclonedds.xml`) and restart the affected ROS2 services automatically.
+
+1. **One-time setup (on both desktop and companion computer)**:
+   Copy the example profile file and fill in `default_role` (`desktop` or `companion`) and your `[profiles.<name>]` entries (such as `lan` and `hotspot`, with `desktop_interface`, `desktop_ip`, `companion_interface`, `companion_ip`, and `companion_ssh`):
+   ```bash
+   cp tools/setup/cyclonedds/networks.toml.example ~/.config/vehkernel/networks.toml
+   tools/setup/vk_net.py render
+   ```
+   `render` generates `~/.config/vehkernel/networks/<name>.xml` for each profile using the host's `default_role`.
+
+2. **Switch networks**:
+   From the desktop, switch both the desktop and the companion computer in one command:
+   ```bash
+   tools/setup/vk_net.py use <profile> --sync-companion
+   ```
+   Or switch a single host (either explicitly or by auto-detecting the active profile from current IPv4 addresses):
+   ```bash
+   tools/setup/vk_net.py use <profile>
+   # Or auto-detect from current IPv4 addresses:
+   tools/setup/vk_net.py auto
+   ```
+   `use` points the `~/.config/vehkernel/cyclonedds.xml` symlink to `~/.config/vehkernel/networks/<profile>.xml` and restarts `ros2 daemon` (plus `vehkernel-bridge.service` on the companion computer).
+
+3. **Check active profile and restart ROS2 apps**:
+   ```bash
+   tools/setup/vk_net.py status
+   ```
+   `status` shows the active profile, symlink target, and detected interfaces. Restart `rviz2` and any running launch files on both machines so every participant reloads `cyclonedds.xml`, then verify discovery on the desktop with `ros2 node list`.
+
+#### Manual fallback
+
+If you are not using `networks.toml`, update both hosts manually in the following order:
+
+1. **Find the active interface names and IP addresses on both machines**:
+   ```bash
+   # Run on both desktop and companion computer:
+   ip -4 -brief addr
+   ```
+   If the companion computer connects to an Ubuntu laptop Wi-Fi hotspot (typically `10.42.0.0/24`), find its IP from the desktop:
+   ```bash
+   cat /var/lib/NetworkManager/dnsmasq-*.leases
+   # Or via ARP table (replace wlp7s0 with the hotspot interface):
+   ip neigh show dev wlp7s0
+   ```
+
+2. **Update `~/.config/vehkernel/cyclonedds.xml` on both machines**:
+   - **Desktop** (`~/.config/vehkernel/cyclonedds.xml`): set `<NetworkInterface name="..."/>` to the active interface (for example `enp8s0` for Ethernet or `wlp7s0` for Wi-Fi/hotspot) and `<Peer address="..."/>` to the companion computer's new IP (for example `192.168.0.172` or `10.42.0.54`).
+   - **Companion computer** (`~/.config/vehkernel/cyclonedds.xml`): set `<NetworkInterface name="..."/>` to the active interface (for example `wlan0` or `eth0`) and `<Peer address="..."/>` to the desktop's new IP (for example `192.168.0.138` or `10.42.0.1`).
+   - Check that `~/.config/vehkernel/bridge.env` on the companion computer and `~/.bashrc` on both machines still share the same `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`, and `CYCLONEDDS_URI`.
+
+3. **Restart `vehkernel-bridge.service` and the ROS2 daemon on the companion computer**:
+   ```bash
+   # Export XDG_RUNTIME_DIR when running systemctl --user over non-interactive SSH:
+   export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+   systemctl --user restart vehkernel-bridge.service
+   ros2 daemon stop && ros2 daemon start
+   ```
+   Confirm the Bridge socket is bound to the new IP (not the old subnet):
+   ```bash
+   ss -ulnp | grep bridge
+   ```
+   > If `systemctl --user restart` stalls because the old `bridge` process is retrying writes to the vanished IP (`ddsi_udp_conn_write ... failed`), force-stop that old PID and run `systemctl --user start vehkernel-bridge.service`.
+
+4. **Restart the ROS2 daemon and any open ROS2 processes on the desktop**:
+   ```bash
+   source ~/.bashrc && source /opt/ros/jazzy/setup.bash
+   ros2 daemon stop && ros2 daemon start
+   ```
+   Also restart `rviz2` and any running launch files on both machines so every participant reloads `cyclonedds.xml`.
+
+5. **Verify cross-host discovery before launching navigation**:
+   ```bash
+   # On the desktop:
+   ros2 node list
+   ros2 topic list | grep -E "odom|imu|tf"
+   ```
+   `/bridge`, `/odom`, `/imu/data`, and `/tf` should appear within 1–2 seconds. Then start `navigation.launch.py` on the companion computer and `rviz2` on the desktop.
 
 ## Hardware notes (Raspberry Pi 5)
 

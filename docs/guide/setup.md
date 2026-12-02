@@ -105,7 +105,7 @@ tools/setup/vk_setup.py --role desktop --check
 | `--device <path>` | `/dev/ttyACM0` | `VK_BRIDGE_DEVICE` written when creating `~/.config/vehkernel/bridge.env` |
 | `--baud <rate>` | `921600` | `VK_BRIDGE_BAUD` written when creating `~/.config/vehkernel/bridge.env` |
 | `--ros-domain-id <0..232>` | `0` | `ROS_DOMAIN_ID` written when creating `~/.config/vehkernel/bridge.env` |
-| `--with-navigation` | off | Install Nav2, `slam_toolbox`, `robot_state_publisher`, `nav2_map_server`, `nav2_amcl`, and `python3-vcstool`, import [`bridge/vehkernel.repos`](../../bridge/vehkernel.repos) into `--workspace/src`, and build `vehkernel_bringup` plus imported sensor drivers when `--build-bridge` is set ([Autonomous navigation](navigation.md)) |
+| `--with-navigation` | off | Install Nav2, `slam_toolbox`, `rtabmap_ros`, `ros-jazzy-foxglove-bridge`, `robot_state_publisher`, `nav2_map_server`, `nav2_amcl`, and `python3-vcstool`, import [`bridge/vehkernel.repos`](../../bridge/vehkernel.repos) into `--workspace/src`, and build `vehkernel_bringup` plus imported sensor drivers when `--build-bridge` is set ([Autonomous navigation](navigation.md)) |
 | `--vehicle <profile>` | none | Resolve a vehicle profile (`<name>` under `bridge/vehkernel_bringup/vehicles/` or a `.toml` path), install sensor `apt_deps` (when `--with-navigation` is set), and generate `/etc/udev/rules.d/99-vehkernel-sensors.rules` (skipped when the profile has zero serial/USB sensors, such as `sitl`) |
 
 Existing `~/.config/vehkernel/bridge.env` files are preserved on re-run so local edits are not overwritten. `--vehicle` imports `tomllib` lazily and requires Python 3.11+ (standard on Ubuntu 24.04).

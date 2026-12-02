@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# RTAB-Map 3D/2D SLAM and localization backend (mapping and localization modes) (ADR-0029).
+
+[localization]
+backend = "rtabmap"
+modes = ["mapping", "localization"]
+default_mode = "mapping"
+requires_map = ["localization"]
+required_sensors = [
+    { class = "lidar_2d", role = "slam", min = 1, max = 1 },
+    { class = "depth_camera", role = "obstacle", min = 0, max = 1 },
+]
+package = "rtabmap_slam"
+python_launch = "rtabmap"
+params_file = "rtabmap.yaml"
