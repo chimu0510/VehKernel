@@ -930,11 +930,12 @@ def generate_nav2_overlay(
         }
         # SmacPlannerHybrid checks the rotated polygon footprint at every (x, y, theta) pose
         # against lethal obstacles while global_costmap inflation_layer centers paths down
-        # narrow corridors (inscribed_radius is min edge distance from base_link, so 90 cm
-        # corridors remain open while sideways turns are rejected).
+        # narrow corridors. Use -0.03 m padding (~0.6 cell on the coarse 5 cm global grid)
+        # to offset Bresenham edge rasterization so 90 cm corridors stay passable while
+        # local_costmap (2.5 cm resolution) keeps full zero-padded polygon collision checks.
         global_footprint_params: dict[str, Any] = {
             "footprint": f"[{pts_str}]",
-            "footprint_padding": 0.0,
+            "footprint_padding": -0.03,
         }
     else:
         local_footprint_params = {"robot_radius": profile.footprint.radius}
