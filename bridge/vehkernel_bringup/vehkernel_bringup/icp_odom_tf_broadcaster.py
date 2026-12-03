@@ -143,6 +143,20 @@ def compute_future_stamp_ns(now_ns: int, tf_tolerance_sec: float, last_stamp_ns:
     return max(now_ns + int(round(tf_tolerance_sec * _NS_PER_SEC)), last_stamp_ns)
 
 
+def is_lookup_skew_acceptable(target_stamp_ns: int, actual_stamp_ns: int, max_skew_sec: float) -> bool:
+    """Return True if ``actual_stamp_ns`` is within ``max_skew_sec`` of ``target_stamp_ns``."""
+    if not math.isfinite(max_skew_sec) or max_skew_sec < 0.0:
+        raise ValueError(f"max_skew_sec must be finite and non-negative, got {max_skew_sec}")
+    if target_stamp_ns <= 0 or actual_stamp_ns <= 0:
+        return True
+    return abs(actual_stamp_ns - target_stamp_ns) <= int(round(max_skew_sec * _NS_PER_SEC))
+
+
+def _stamp_to_ns(stamp_msg: object) -> int:
+    """Convert a ROS2 Time message with ``sec`` and ``nanosec`` fields to nanoseconds."""
+    return int(stamp_msg.sec) * _NS_PER_SEC + int(stamp_msg.nanosec)  # type: ignore[attr-defined]
+
+
 class IcpOdomTfBroadcaster(Node):
     """Republish ``icp_odom -> odom`` at a fixed rate with future-dated timestamps for Nav2."""
 
@@ -159,6 +173,11 @@ class IcpOdomTfBroadcaster(Node):
             raise ValueError(f"publish_rate_hz must be positive, got {publish_rate_hz}")
         self._tf_tolerance = float(self.declare_parameter("tf_tolerance", 0.05).value)
         self._wait_for_transform = float(self.declare_parameter("wait_for_transform", 0.05).value)
+        self._max_lookup_skew_sec = float(self.declare_parameter("max_lookup_skew_sec", 0.025).value)
+        if not math.isfinite(self._max_lookup_skew_sec) or self._max_lookup_skew_sec < 0.0:
+            raise ValueError(
+                f"max_lookup_skew_sec must be finite and non-negative, got {self._max_lookup_skew_sec}"
+            )
 
         self._tf_buffer = Buffer()
         self._tf_listener = TransformListener(self._tf_buffer, self)
@@ -187,7 +206,7 @@ class IcpOdomTfBroadcaster(Node):
             )
         except TransformException:
             try:
-                return self._tf_buffer.lookup_transform(
+                tf_msg = self._tf_buffer.lookup_transform(
                     self._child_frame_id,
                     self._base_frame_id,
                     Time(seconds=0),
@@ -198,6 +217,19 @@ class IcpOdomTfBroadcaster(Node):
                     throttle_duration_sec=2.0,
                 )
                 return None
+
+            msg_stamp_ns = _stamp_to_ns(stamp_msg)
+            tf_stamp = getattr(getattr(tf_msg, "header", None), "stamp", None)
+            tf_stamp_ns = _stamp_to_ns(tf_stamp) if tf_stamp is not None else 0
+            if not is_lookup_skew_acceptable(msg_stamp_ns, tf_stamp_ns, self._max_lookup_skew_sec):
+                skew_ms = abs(tf_stamp_ns - msg_stamp_ns) / 1_000_000.0
+                self.get_logger().warning(
+                    f"Rejecting fallback {self._child_frame_id} -> {self._base_frame_id} TF with "
+                    f"{skew_ms:.1f} ms skew (max {self._max_lookup_skew_sec * 1000.0:.1f} ms)",
+                    throttle_duration_sec=2.0,
+                )
+                return None
+            return tf_msg
 
     def _on_odom(self, msg: Odometry) -> None:
         odom_tf = self._lookup_odom_to_base(msg.header.stamp)

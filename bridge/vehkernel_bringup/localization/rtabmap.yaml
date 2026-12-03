@@ -48,25 +48,28 @@ rtabmap:
 
     subscribe_depth: false
     subscribe_rgb: false
-    subscribe_rgbd: false
+    subscribe_rgbd: true
     subscribe_stereo: false
     subscribe_odom: true
     subscribe_scan: true
     subscribe_scan_cloud: false
 
-    # SensorDataQoS (2 = Best Effort) for LiDAR/depth/IMU and /rtabmap/icp_odom.
+    # SensorDataQoS (2 = Best Effort) for LiDAR/RGB-D/IMU and /rtabmap/icp_odom.
     qos_scan: 2
     qos_imu: 2
     qos_odom: 2
+    qos_rgbd: 2
 
-    # Registration and loop closure (2D LiDAR Point-to-Plane ICP in 3-DoF; 6-DoF overrides to fused cloud).
+    # Registration and loop closure (3-DoF 2D LiDAR ICP + Astra S RGB-D visual loop closure).
     Optimizer/Strategy: "1"
     Optimizer/Robust: "true"
     Optimizer/GravitySigma: "0"
-    Reg/Strategy: "1"
+    Reg/Strategy: "2"
     Reg/Force3DoF: "true"
     RGBD/ForceOdom3DoF: "true"
-    Kp/MaxFeatures: "-1"
+    Kp/MaxFeatures: "400"
+    Vis/MaxDepth: "2.0"
+    Vis/MinInliers: "15"
 
     RGBD/NeighborLinkRefining: "true"
     RGBD/ProximityBySpace: "true"
@@ -85,12 +88,13 @@ rtabmap:
     Icp/Iterations: "20"
     Icp/PointToPlane: "true"
 
-    # 3D OctoMap + projected 2D /map occupancy grid.
-    Grid/Sensor: "0"
+    # 3D OctoMap + projected 2D /map occupancy grid (fused scan + depth).
+    Grid/Sensor: "2"
     Grid/3D: "true"
     Grid/CellSize: "0.05"
     Grid/RangeMin: "0.15"
     Grid/RangeMax: "12.0"
+    Grid/DepthDecimation: "2"
     Grid/RayTracing: "true"
     Grid/NormalsSegmentation: "false"
     Grid/MaxObstacleHeight: "1.5"
@@ -99,28 +103,22 @@ rtabmap:
     Mem/InitWMWithAllNodes: "false"
     Mem/NotLinkedNodesKept: "false"
 
-point_cloud_xyz:
+depth_range_filter:
   ros__parameters:
     use_sim_time: false
-    # Orbbec Astra S accurate depth window (0.45 m to 2.0 m).
+    # Clip Orbbec Astra S depth to 0.45-2.0 m before rgbd_sync so Grid/RangeMax stays 12.0 m for N10P LiDAR.
     min_depth: 0.45
     max_depth: 2.0
-    decimation: 4
-    voxel_size: 0.05
-    approx_sync: true
-    qos: 2
-    qos_camera_info: 2
+    max_rate_hz: 10.0
 
-point_cloud_aggregator:
+rgbd_sync:
   ros__parameters:
     use_sim_time: false
-    count: 2
-    fixed_frame_id: odom
-    frame_id: base_link
     approx_sync: true
     approx_sync_max_interval: 0.05
-    xyz_output: true
+    queue_size: 10
     qos: 2
+    qos_camera_info: 2
 
 icp_odom_tf_broadcaster:
   ros__parameters:
@@ -131,3 +129,4 @@ icp_odom_tf_broadcaster:
     publish_rate_hz: 20.0
     tf_tolerance: 0.05
     wait_for_transform: 0.05
+    max_lookup_skew_sec: 0.025

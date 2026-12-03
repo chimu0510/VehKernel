@@ -20,6 +20,7 @@ from vehkernel_bringup.icp_odom_tf_broadcaster import (  # noqa: E402
     compose_transforms,
     compute_future_stamp_ns,
     compute_parent_to_child_transform,
+    is_lookup_skew_acceptable,
 )
 
 
@@ -168,6 +169,26 @@ def test_compute_future_stamp_ns_monotonic_clamping() -> None:
     assert stamp_3 == 1_200_000_000
 
 
+def test_is_lookup_skew_acceptable() -> None:
+    # Exact match
+    assert is_lookup_skew_acceptable(1_000_000_000, 1_000_000_000, 0.025)
+    # Within skew (25 ms boundary, both directions)
+    assert is_lookup_skew_acceptable(1_000_000_000, 1_025_000_000, 0.025)
+    assert is_lookup_skew_acceptable(1_000_000_000, 975_000_000, 0.025)
+    # Exceeding skew (25.000001 ms)
+    assert not is_lookup_skew_acceptable(1_000_000_000, 1_025_000_001, 0.025)
+    assert not is_lookup_skew_acceptable(1_000_000_000, 974_999_999, 0.025)
+    # Zero or non-positive timestamps bypass skew check
+    assert is_lookup_skew_acceptable(0, 1_000_000_000, 0.025)
+    assert is_lookup_skew_acceptable(1_000_000_000, 0, 0.025)
+    assert is_lookup_skew_acceptable(0, 0, 0.0)
+    # Negative or non-finite max_skew_sec rejected
+    with pytest.raises(ValueError):
+        is_lookup_skew_acceptable(1_000_000_000, 1_000_000_000, -0.001)
+    with pytest.raises(ValueError):
+        is_lookup_skew_acceptable(1_000_000_000, 1_000_000_000, float("nan"))
+
+
 def test_broadcaster_node_fallback_and_future_stamp() -> None:
     rclpy = pytest.importorskip("rclpy")
     from nav_msgs.msg import Odometry
@@ -223,6 +244,19 @@ def test_broadcaster_node_fallback_and_future_stamp() -> None:
                 sent_timer = mock_send.call_args.args[0]
                 assert sent_timer.header.stamp.sec == 2
                 assert sent_timer.header.stamp.nanosec == 100_000_000
+
+                # Fallback TF with excessive skew (> 25 ms) is rejected and does not overwrite latest transform.
+                stale_tf = SimpleNamespace(
+                    header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=800_000_000)),
+                    transform=SimpleNamespace(
+                        translation=SimpleNamespace(x=99.0, y=0.0, z=0.0),
+                        rotation=SimpleNamespace(x=0.0, y=0.0, z=0.0, w=1.0),
+                    ),
+                )
+                mock_lookup.side_effect = [TransformException("jitter"), stale_tf]
+                node._on_odom(msg)
+                assert mock_send.call_count == 2
+                assert node._latest_transform.tx == pytest.approx(2.0)
         finally:
             node.destroy_node()
     finally:

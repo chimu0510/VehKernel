@@ -31,10 +31,10 @@ setup(
     tests_require=["pytest"],
     entry_points={
         "console_scripts": [
+            "depth_range_filter = vehkernel_bringup.depth_range_filter:main",
             "elevator_monitor = vehkernel_bringup.elevator_monitor:main",
             "icp_odom_tf_broadcaster = vehkernel_bringup.icp_odom_tf_broadcaster:main",
             "save_map = vehkernel_bringup.save_map:main",
-            "scan_to_cloud = vehkernel_bringup.scan_to_cloud:main",
         ],
     },
 )
