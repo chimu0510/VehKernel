@@ -292,7 +292,7 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert icp["deskewing"] is True
     assert icp["deskewing_slerp"] is True
     assert icp["scan_voxel_size"] == 0.05
-    assert icp["scan_normal_k"] == 5
+    assert icp["scan_normal_k"] == 10
     assert icp["Odom/Strategy"] == "0"
     assert icp["Odom/ResetCountdown"] == "5"
     assert icp["OdomF2M/ScanMaxSize"] == "3000"
@@ -300,7 +300,10 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert icp["Reg/Force3DoF"] == "true"
     assert icp["Icp/PointToPlane"] == "true"
     assert icp["Icp/PointToPlaneMinComplexity"] == "0.02"
-    assert icp["Icp/Iterations"] == "20"
+    assert icp["Icp/RangeMin"] == "0.25"
+    assert icp["Icp/MaxCorrespondenceDistance"] == "0.20"
+    assert icp["Icp/CorrespondenceRatio"] == "0.30"
+    assert icp["Icp/Iterations"] == "30"
     assert icp["Icp/MaxTranslation"] == "0.4"
     assert not any(
         k.startswith(("RGBD/", "Grid/", "Mem/", "Optimizer/", "Kp/", "Vis/"))
@@ -312,19 +315,28 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert rt["Optimizer/Strategy"] == "1"
     assert rt["Optimizer/Robust"] == "true"
     assert rt["Optimizer/GravitySigma"] == "0"
-    assert rt["RGBD/NeighborLinkRefining"] == "true"
+    assert rt["RGBD/NeighborLinkRefining"] == "false"
     assert rt["RGBD/ProximityBySpace"] == "true"
-    assert rt["RGBD/ProximityPathMaxNeighbors"] == "5"
+    assert rt["RGBD/ProximityAngle"] == "180"
+    assert rt["RGBD/ProximityMaxGraphDepth"] == "0"
+    assert rt["RGBD/ProximityPathMaxNeighbors"] == "10"
     assert rt["RGBD/ProximityMergedScanCovFactor"] == "100.0"
-    assert rt["RGBD/OptimizeMaxError"] == "2.0"
-    assert rt["Icp/CorrespondenceRatio"] == "0.45"
+    assert rt["RGBD/OptimizeMaxError"] == "0"
+    assert rt["Rtabmap/DetectionRate"] == "2.0"
+    assert rt["Icp/RangeMin"] == "0.25"
+    assert rt["Icp/MaxTranslation"] == "0.4"
+    assert rt["Icp/CorrespondenceRatio"] == "0.40"
     assert rt["Icp/OutlierRatio"] == "0.70"
-    assert rt["Icp/Iterations"] == "20"
+    assert rt["Icp/Iterations"] == "30"
     assert rt["Icp/PointToPlane"] == "true"
     assert rt["Mem/NotLinkedNodesKept"] == "false"
     assert rt["Grid/CellSize"] == "0.05"
-    assert rt["Grid/3D"] == "true"
+    assert rt["Grid/3D"] == "false"
+    assert rt["Grid/RangeMin"] == "0.25"
+    assert rt["Grid/RangeMax"] == "8.0"
     assert rt["Grid/NormalsSegmentation"] == "false"
+    assert rt["Grid/NoiseFilteringRadius"] == "0.10"
+    assert rt["Grid/NoiseFilteringMinNeighbors"] == "5"
     assert rt["Grid/MaxObstacleHeight"] == "1.5"
     assert rt["publish_tf"] is True
     assert rt["odom_frame_id"] == ""
@@ -341,12 +353,14 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert rt["subscribe_scan"] is True
     assert rt["subscribe_scan_cloud"] is False
     assert rt["Grid/Sensor"] == "2"
-    assert rt["Reg/Strategy"] == "2"
+    assert rt["Reg/Strategy"] == "1"
     assert rt["Kp/MaxFeatures"] == "400"
+    assert rt["Vis/MaxDepth"] == "2.2"
 
     assert "point_cloud_xyz" not in data
     assert "point_cloud_aggregator" not in data
     assert "depth_range_filter" in data
+    assert data["depth_range_filter"]["ros__parameters"]["max_depth"] == 2.2
     assert "rgbd_sync" in data
 
     tf_bc = data["icp_odom_tf_broadcaster"]["ros__parameters"]
@@ -507,13 +521,14 @@ def test_rtabmap_launch_3dof_rgbd_and_lidar_only(
         assert rt_params["Reg/Force3DoF"] == "true"
         assert rt_params["RGBD/ForceOdom3DoF"] == "true"
         assert rt_params["Icp/PointToPlane"] == "true"
-        assert rt_params["RGBD/NeighborLinkRefining"] == "true"
+        assert rt_params["RGBD/NeighborLinkRefining"] == "false"
         assert rt_params["subscribe_scan"] is True
         assert rt_params["subscribe_rgbd"] is True
         assert rt_params["subscribe_scan_cloud"] is False
         assert rt_params["Grid/Sensor"] == "2"
-        assert rt_params["Reg/Strategy"] == "2"
+        assert rt_params["Reg/Strategy"] == "1"
         assert rt_params["Kp/MaxFeatures"] == "400"
+        assert rt_params["Grid/MaxGroundHeight"] == "-0.103"
         assert rt_params["odom_frame_id"] == ""
         assert rt_params["subscribe_odom"] is True
 

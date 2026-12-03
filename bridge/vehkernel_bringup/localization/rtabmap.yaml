@@ -14,7 +14,7 @@ icp_odometry:
     qos: 2
     qos_imu: 2
     scan_voxel_size: 0.05
-    scan_normal_k: 5
+    scan_normal_k: 10
 
     Odom/Strategy: "0"
     Odom/Holonomic: "false"
@@ -28,10 +28,11 @@ icp_odometry:
     Icp/Strategy: "1"
     Icp/PointToPlane: "true"
     Icp/PointToPlaneMinComplexity: "0.02"
-    Icp/MaxCorrespondenceDistance: "0.15"
-    Icp/CorrespondenceRatio: "0.20"
+    Icp/RangeMin: "0.25"
+    Icp/MaxCorrespondenceDistance: "0.20"
+    Icp/CorrespondenceRatio: "0.30"
     Icp/OutlierRatio: "0.70"
-    Icp/Iterations: "20"
+    Icp/Iterations: "30"
     Icp/MaxTranslation: "0.4"
 
 rtabmap:
@@ -60,43 +61,51 @@ rtabmap:
     qos_odom: 2
     qos_image: 2
 
-    # Registration and loop closure (3-DoF 2D LiDAR ICP + Astra S RGB-D visual loop closure).
+    # Registration and loop closure (3-DoF 2D LiDAR ICP transform verification + RGB BoW loop detection).
+    # Keep NeighborLinkRefining off so rtabmap preserves 10 Hz F2M icp_odometry neighbor links instead of
+    # overwriting them with sparse frame-to-frame ICP between keyframes.
     Optimizer/Strategy: "1"
     Optimizer/Robust: "true"
     Optimizer/GravitySigma: "0"
-    Reg/Strategy: "2"
+    Reg/Strategy: "1"
     Reg/Force3DoF: "true"
     RGBD/ForceOdom3DoF: "true"
     Kp/MaxFeatures: "400"
-    Vis/MaxDepth: "2.0"
+    Vis/MaxDepth: "2.2"
     Vis/MinInliers: "15"
 
-    RGBD/NeighborLinkRefining: "true"
+    RGBD/NeighborLinkRefining: "false"
     RGBD/ProximityBySpace: "true"
-    RGBD/ProximityPathMaxNeighbors: "5"
+    RGBD/ProximityAngle: "180"
+    RGBD/ProximityMaxGraphDepth: "0"
+    RGBD/ProximityPathMaxNeighbors: "10"
     RGBD/ProximityMergedScanCovFactor: "100.0"
     RGBD/AngularUpdate: "0.2"
     RGBD/LinearUpdate: "0.2"
-    RGBD/OptimizeMaxError: "2.0"
-    Rtabmap/DetectionRate: "1.0"
+    RGBD/OptimizeMaxError: "0"
+    Rtabmap/DetectionRate: "2.0"
 
     Icp/Strategy: "1"
     Icp/VoxelSize: "0.05"
+    Icp/RangeMin: "0.25"
+    Icp/MaxTranslation: "0.4"
     Icp/MaxCorrespondenceDistance: "0.15"
-    Icp/CorrespondenceRatio: "0.45"
+    Icp/CorrespondenceRatio: "0.40"
     Icp/OutlierRatio: "0.70"
-    Icp/Iterations: "20"
+    Icp/Iterations: "30"
     Icp/PointToPlane: "true"
 
-    # 3D OctoMap + projected 2D /map occupancy grid (fused scan + depth).
+    # Fused 2D /map occupancy grid (2D LiDAR + clipped RGB-D static low/overhanging obstacles).
     Grid/Sensor: "2"
-    Grid/3D: "true"
+    Grid/3D: "false"
     Grid/CellSize: "0.05"
-    Grid/RangeMin: "0.15"
-    Grid/RangeMax: "12.0"
+    Grid/RangeMin: "0.25"
+    Grid/RangeMax: "8.0"
     Grid/DepthDecimation: "2"
     Grid/RayTracing: "true"
     Grid/NormalsSegmentation: "false"
+    Grid/NoiseFilteringRadius: "0.10"
+    Grid/NoiseFilteringMinNeighbors: "5"
     Grid/MaxObstacleHeight: "1.5"
 
     Mem/IncrementalMemory: "true"
@@ -106,9 +115,9 @@ rtabmap:
 depth_range_filter:
   ros__parameters:
     use_sim_time: false
-    # Clip Orbbec Astra S depth to 0.45-2.0 m before rgbd_sync so Grid/RangeMax stays 12.0 m for N10P LiDAR.
+    # Clip Orbbec Astra S depth to 0.45-2.2 m before rgbd_sync so Grid/RangeMax stays 8.0 m for N10P LiDAR.
     min_depth: 0.45
-    max_depth: 2.0
+    max_depth: 2.2
     max_rate_hz: 10.0
 
 rgbd_sync:

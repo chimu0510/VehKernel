@@ -223,15 +223,15 @@ def _launch_setup(context, *_args, **_kwargs):
             "Optimizer/GravitySigma": "0",
             "Reg/Force3DoF": "true",
             "RGBD/ForceOdom3DoF": "true",
-            "RGBD/NeighborLinkRefining": "true",
+            "RGBD/NeighborLinkRefining": "false",
             "Icp/PointToPlane": "true",
-            "Grid/MaxGroundHeight": f"{floor_z + 0.08:.3f}",
+            "Grid/MaxGroundHeight": f"{floor_z + 0.14:.3f}",
             "Grid/MinGroundHeight": f"{floor_z - 0.10:.3f}",
             "subscribe_scan": True,
             "subscribe_rgbd": has_depth_cam,
             "subscribe_scan_cloud": False,
             "Grid/Sensor": "2" if has_depth_cam else "0",
-            "Reg/Strategy": "2" if has_depth_cam else "1",
+            "Reg/Strategy": "1",
             "Kp/MaxFeatures": "400" if has_depth_cam else "-1",
         }
         icp_odom_overrides: dict = {
