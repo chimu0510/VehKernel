@@ -234,6 +234,17 @@ def _launch_setup(context, *_args, **_kwargs):
             "Reg/Strategy": "1",
             "Kp/MaxFeatures": "400" if has_depth_cam else "-1",
         }
+        if loc.mode == "localization":
+            # In localization mode the map graph is frozen: match live scans against the assembled
+            # global scan map with wider capture basins for /initialpose clicks and office clutter.
+            rtabmap_overrides.update({
+                "RGBD/ProximityGlobalScanMap": "true",
+                "RGBD/LinearUpdate": "0.1",
+                "RGBD/AngularUpdate": "0.1",
+                "Icp/MaxCorrespondenceDistance": "0.50",
+                "Icp/MaxTranslation": "1.5",
+                "Icp/CorrespondenceRatio": "0.25",
+            })
         icp_odom_overrides: dict = {
             "use_sim_time": use_sim_time,
             "deskewing": True,

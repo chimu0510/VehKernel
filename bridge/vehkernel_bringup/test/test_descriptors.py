@@ -598,6 +598,37 @@ interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800 }
     assert rt_lidar["Reg/Strategy"] == "1"
     assert rt_lidar["Kp/MaxFeatures"] == "-1"
 
+    # Localization mode applies global scan-map matching and wider capture basins without changing mapping defaults.
+    fake_db = tmp_path / "office.db"
+    fake_db.write_bytes(b"")
+    ctx_loc = _MockContext({
+        "vehicle": "wheeltec-4wd-diff",
+        "localization": "rtabmap",
+        "mode": "localization",
+        "map": str(fake_db),
+        "use_sim_time": "false",
+        "elevator_monitor": "false",
+        "elevator_monitor_dry_run": "true",
+        "params_file": "",
+    })
+    actions_loc = launch_mod._launch_setup(ctx_loc)
+    by_name_loc = {a._Node__node_name: a for a in actions_loc}
+    loc_param_entry = by_name_loc["rtabmap"]._Node__parameters[0].param_file
+    loc_params_file = Path(loc_param_entry[0].text if isinstance(loc_param_entry, list) else loc_param_entry)
+    try:
+        merged_loc = yaml.safe_load(loc_params_file.read_text(encoding="utf-8"))
+    finally:
+        loc_params_file.unlink(missing_ok=True)
+    rt_loc = merged_loc["rtabmap"]["ros__parameters"]
+    assert rt_loc["Mem/IncrementalMemory"] == "false"
+    assert rt_loc["Mem/InitWMWithAllNodes"] == "true"
+    assert rt_loc["RGBD/ProximityGlobalScanMap"] == "true"
+    assert rt_loc["RGBD/LinearUpdate"] == "0.1"
+    assert rt_loc["RGBD/AngularUpdate"] == "0.1"
+    assert rt_loc["Icp/MaxCorrespondenceDistance"] == "0.50"
+    assert rt_loc["Icp/MaxTranslation"] == "1.5"
+    assert rt_loc["Icp/CorrespondenceRatio"] == "0.25"
+
 
 def test_nav2_base_transform_tolerances() -> None:
     yaml = pytest.importorskip("yaml")
