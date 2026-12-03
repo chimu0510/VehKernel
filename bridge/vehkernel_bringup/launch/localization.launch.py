@@ -243,12 +243,14 @@ def _launch_setup(context, *_args, **_kwargs):
             # 0.20 yields an effective 0.40 threshold tolerant of dynamic office clutter.
             rtabmap_overrides.update({
                 "RGBD/ProximityGlobalScanMap": "true",
+                "RGBD/ProximityMergedScanCovFactor": "10.0",
                 "RGBD/LinearUpdate": "0.1",
                 "RGBD/AngularUpdate": "0.1",
                 "Icp/PointToPlane": "false",
                 "Icp/MaxCorrespondenceDistance": "0.50",
                 "Icp/MaxTranslation": "1.5",
                 "Icp/CorrespondenceRatio": "0.20",
+                "Icp/OutlierRatio": "0.90",
             })
         icp_odom_overrides: dict = {
             "use_sim_time": use_sim_time,

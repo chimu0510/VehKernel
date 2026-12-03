@@ -36,7 +36,7 @@ icp_odometry:
     Icp/PointToPlaneMinComplexity: "0.02"
     Icp/MaxCorrespondenceDistance: "0.20"
     Icp/CorrespondenceRatio: "0.30"
-    Icp/OutlierRatio: "0.70"
+    Icp/OutlierRatio: "0.85"
     Icp/Iterations: "30"
     Icp/MaxTranslation: "0.4"
 

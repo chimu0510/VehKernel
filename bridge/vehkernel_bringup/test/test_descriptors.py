@@ -307,6 +307,7 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert icp["Icp/PointToPlaneMinComplexity"] == "0.02"
     assert icp["Icp/MaxCorrespondenceDistance"] == "0.20"
     assert icp["Icp/CorrespondenceRatio"] == "0.30"
+    assert icp["Icp/OutlierRatio"] == "0.85"
     assert icp["Icp/Iterations"] == "30"
     assert icp["Icp/MaxTranslation"] == "0.4"
     assert not any(
@@ -623,12 +624,14 @@ interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800 }
     assert rt_loc["Mem/IncrementalMemory"] == "false"
     assert rt_loc["Mem/InitWMWithAllNodes"] == "true"
     assert rt_loc["RGBD/ProximityGlobalScanMap"] == "true"
+    assert rt_loc["RGBD/ProximityMergedScanCovFactor"] == "10.0"
     assert rt_loc["RGBD/LinearUpdate"] == "0.1"
     assert rt_loc["RGBD/AngularUpdate"] == "0.1"
     assert rt_loc["Icp/PointToPlane"] == "false"
     assert rt_loc["Icp/MaxCorrespondenceDistance"] == "0.50"
     assert rt_loc["Icp/MaxTranslation"] == "1.5"
     assert rt_loc["Icp/CorrespondenceRatio"] == "0.20"
+    assert rt_loc["Icp/OutlierRatio"] == "0.90"
     assert rt_loc["Icp/Iterations"] == "30"
     assert merged_loc["icp_odometry"]["ros__parameters"]["Icp/PointToPlane"] == "true"
 
