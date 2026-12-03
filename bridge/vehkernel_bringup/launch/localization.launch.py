@@ -167,11 +167,16 @@ def _launch_setup(context, *_args, **_kwargs):
             map_yaml = resolve_map_yaml(loc.map)
             overrides["map_file_name"] = str(map_yaml.with_suffix(""))
             overrides["map_start_at_dock"] = True
+            overrides["scan_buffer_size"] = 3
+            overrides["loop_match_minimum_chain_size"] = 3
         slam_cfg = _deep_merge(slam_cfg, {"slam_toolbox": {"ros__parameters": overrides}})
         merged_slam = write_temp_yaml(slam_cfg, prefix="vehkernel_slam_")
 
         slam_pkg_share = Path(get_package_share_directory(loc.descriptor.package or "slam_toolbox"))
-        launch_name = loc.descriptor.launch or "online_async_launch.py"
+        if loc.mode == "localization":
+            launch_name = "localization_launch.py"
+        else:
+            launch_name = loc.descriptor.launch or "online_async_launch.py"
         return [
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(str(slam_pkg_share / "launch" / launch_name)),

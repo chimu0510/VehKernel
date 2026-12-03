@@ -631,3 +631,84 @@ def test_foxglove_launch_and_navigation_args(monkeypatch: pytest.MonkeyPatch) ->
     assert declared["elevator_monitor"] == "false"
     assert declared["elevator_monitor_dry_run"] == "true"
 
+
+def test_slam_toolbox_launch_selects_localization_launch_for_localization_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import importlib.util
+
+    yaml = pytest.importorskip("yaml")
+    pytest.importorskip("launch")
+    pytest.importorskip("launch_ros")
+    pytest.importorskip("ament_index_python")
+    from vehkernel_bringup import launch_helpers
+
+    fake_map = tmp_path / "map.yaml"
+    fake_map.write_text("image: map.pgm\nresolution: 0.05\n", encoding="utf-8")
+    fake_slam_share = tmp_path / "slam_toolbox"
+    (fake_slam_share / "launch").mkdir(parents=True)
+    for name in ("online_async_launch.py", "localization_launch.py"):
+        (fake_slam_share / "launch" / name).write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(launch_helpers, "package_share_dir", lambda: _PKG_ROOT)
+    spec = importlib.util.spec_from_file_location(
+        "localization_launch_slam_mod",
+        _PKG_ROOT / "launch" / "localization.launch.py",
+    )
+    assert spec is not None and spec.loader is not None
+    launch_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launch_mod)
+    monkeypatch.setattr(launch_mod, "package_share_dir", lambda: _PKG_ROOT)
+    monkeypatch.setattr(launch_mod, "get_package_share_directory", lambda _pkg: str(fake_slam_share))
+
+    class _MockContext:
+        def __init__(self, args: dict[str, str]) -> None:
+            self.launch_configurations = args
+
+        def perform_substitution(self, sub: Any) -> str:
+            return sub.perform(self)
+
+    for mode, expected_launch in (
+        ("mapping", "online_async_launch.py"),
+        ("localization", "localization_launch.py"),
+    ):
+        ctx = _MockContext({
+            "vehicle": "wheeltec-4wd-diff",
+            "localization": "slam_toolbox",
+            "mode": mode,
+            "map": str(fake_map) if mode == "localization" else "",
+            "use_sim_time": "false",
+            "rtabmap_6dof": "false",
+            "elevator_monitor": "false",
+            "elevator_monitor_dry_run": "true",
+            "params_file": "",
+        })
+        actions = launch_mod._launch_setup(ctx)
+        assert len(actions) == 1
+        inc = actions[0]
+        raw_loc = inc.launch_description_source._LaunchDescriptionSource__location
+        loc_str = "".join(sub.perform(ctx) for sub in raw_loc)
+        assert Path(loc_str).name == expected_launch
+
+        arg_map = {
+            (k if isinstance(k, str) else k[0].text): (v if isinstance(v, str) else v[0].text)
+            for k, v in inc.launch_arguments
+        }
+        params_path = Path(arg_map["slam_params_file"])
+        try:
+            merged = yaml.safe_load(params_path.read_text(encoding="utf-8"))
+        finally:
+            params_path.unlink(missing_ok=True)
+        slam_params = merged["slam_toolbox"]["ros__parameters"]
+        assert slam_params["mode"] == mode
+        if mode == "localization":
+            assert slam_params["map_file_name"] == str(fake_map.with_suffix(""))
+            assert slam_params["map_start_at_dock"] is True
+            assert slam_params["scan_buffer_size"] == 3
+            assert slam_params["loop_match_minimum_chain_size"] == 3
+        else:
+            assert slam_params["scan_buffer_size"] == 10
+            assert slam_params["loop_match_minimum_chain_size"] == 10
+
+
