@@ -14,7 +14,7 @@ Built, in SITL and on the C50C V1.1: attitude estimation, body velocity control 
 
 Built, in SITL and on the C50C V1.1 with a Raspberry Pi 5:
 - The ROS2 Bridge for ROS2 Jazzy ([ROS2 Bridge](docs/guide/ros2-bridge.md)), which publishes `/odom`, TF, `/imu/data`, vehicle status, and MCU parameters, drives the vehicle with `/cmd_vel`, and runs L5 SITL tests in CI.
-- Pluggable autonomous navigation ([Autonomous navigation](docs/guide/navigation.md)): declarative vehicle profiles, sensor descriptors (LSLiDAR N10P, Orbbec Astra S), `slam_toolbox` mapping/localization, AMCL, and Nav2.
+- Pluggable autonomous navigation ([Autonomous navigation](docs/guide/navigation.md)): declarative vehicle profiles, sensor descriptors (LSLiDAR N10P, Orbbec Astra S), `rtabmap` (3-DoF LiDAR + RGB-D), `slam_toolbox` mapping/localization, AMCL, Nav2 (`EscapeObstacle`), `foxglove_bridge`, and `vk_verify`.
 - Guided calibration with dependency locking ([Vehicle calibration](docs/guide/calibration.md)): L0–L3 calibration (`vk_calibrate`) covering board orientation, wheel geometry, IMU/mag/RC, Floor/Bench motor & encoder ID, and LiDAR/RGB-D extrinsics.
 
 Not built yet: vehicle models other than the wheeled one, and boards other than the C50C V1.1.
