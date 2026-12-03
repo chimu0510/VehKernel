@@ -78,16 +78,20 @@ def setup_fake_source_and_build(root: Path) -> tuple[Path, Path]:
 
     # tools/setup/ runtime tools and templates (tests/, ruff.toml, __pycache__ stay out)
     setup_dir = src / "tools" / "setup"
+    (setup_dir / "cyclonedds").mkdir(parents=True)
     (setup_dir / "udev").mkdir(parents=True)
     (setup_dir / "systemd").mkdir(parents=True)
     (setup_dir / "tests").mkdir(parents=True)
     (setup_dir / "__pycache__").mkdir(parents=True)
     (setup_dir / "vk_setup.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
     (setup_dir / "vk_setup.py").chmod(0o755)
+    (setup_dir / "vk_net.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+    (setup_dir / "vk_net.py").chmod(0o755)
     (setup_dir / "ntp_offset.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
     (setup_dir / "ntp_offset.py").chmod(0o755)
     (setup_dir / "vk").write_text("#!/usr/bin/env sh\n", encoding="utf-8")
     (setup_dir / "vk").chmod(0o755)
+    (setup_dir / "cyclonedds" / "networks.toml.example").write_text("[profiles]\n", encoding="utf-8")
     (setup_dir / "udev" / "99-vehkernel.rules").write_text("# udev rules\n", encoding="utf-8")
     (setup_dir / "systemd" / "vehkernel-bridge.service").write_text("[Unit]\n", encoding="utf-8")
     (setup_dir / "systemd" / "bridge.env.example").write_text("ROS_DOMAIN_ID=0\n", encoding="utf-8")
@@ -169,8 +173,10 @@ def test_make_bundle_sitl(tmp_path: Path) -> None:
         "tools/flash/run_uploader.py",
         "tools/bootloader/external/uploader.py",
         "tools/setup/vk_setup.py",
+        "tools/setup/vk_net.py",
         "tools/setup/ntp_offset.py",
         "tools/setup/vk",
+        "tools/setup/cyclonedds/networks.toml.example",
         "tools/setup/udev/99-vehkernel.rules",
         "tools/setup/systemd/vehkernel-bridge.service",
         "tools/setup/systemd/bridge.env.example",
@@ -203,6 +209,7 @@ def test_make_bundle_sitl(tmp_path: Path) -> None:
         "tools/flash/run_uploader.py",
         "tools/bootloader/external/uploader.py",
         "tools/setup/vk_setup.py",
+        "tools/setup/vk_net.py",
         "tools/setup/ntp_offset.py",
         "tools/setup/vk",
     )
@@ -215,6 +222,7 @@ def test_make_bundle_sitl(tmp_path: Path) -> None:
 
     for non_exec in (
         "tools/log/cut.py",
+        "tools/setup/cyclonedds/networks.toml.example",
         "tools/setup/udev/99-vehkernel.rules",
         "tools/setup/systemd/vehkernel-bridge.service",
         "tools/setup/systemd/bridge.env.example",

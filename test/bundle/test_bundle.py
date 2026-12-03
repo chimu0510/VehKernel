@@ -24,10 +24,12 @@ from vklink.bundle import bundle_root  # noqa: E402
 
 SETUP_EXEC_FILES = (
     "tools/setup/vk_setup.py",
+    "tools/setup/vk_net.py",
     "tools/setup/ntp_offset.py",
     "tools/setup/vk",
 )
 SETUP_DATA_FILES = (
+    "tools/setup/cyclonedds/networks.toml.example",
     "tools/setup/udev/99-vehkernel.rules",
     "tools/setup/systemd/vehkernel-bridge.service",
     "tools/setup/systemd/bridge.env.example",

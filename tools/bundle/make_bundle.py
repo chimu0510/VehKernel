@@ -167,8 +167,10 @@ def collect_files(source_dir: Path, build_dir: Path, board: str | None) -> list[
     # 7. tools/setup/ runtime tools and templates (tests/ and ruff.toml left out)
     for rel in (
         "tools/setup/vk_setup.py",
+        "tools/setup/vk_net.py",
         "tools/setup/ntp_offset.py",
         "tools/setup/vk",
+        "tools/setup/cyclonedds/networks.toml.example",
         "tools/setup/udev/99-vehkernel.rules",
         "tools/setup/systemd/vehkernel-bridge.service",
         "tools/setup/systemd/bridge.env.example",

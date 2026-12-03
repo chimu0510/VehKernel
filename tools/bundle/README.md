@@ -27,7 +27,7 @@ tools/setup/vk_setup.py --role companion --check
 
 ## Running from the bundle
 
-Unpack the tarball and run commands from the unpacked bundle directory (`tar -xzf vehkernel-<preset>-<commit>.tar.gz && cd vehkernel-<preset>-<commit>`). The archive preserves executable permissions (`0755`) on the tool scripts (`tools/link/link_monitor.py`, `tools/flash/flash_serial.py`, `tools/setup/vk_setup.py`, `tools/setup/ntp_offset.py`, `tools/setup/vk`, and the Python log tools), so you can invoke them directly or with `python3`.
+Unpack the tarball and run commands from the unpacked bundle directory (`tar -xzf vehkernel-<preset>-<commit>.tar.gz && cd vehkernel-<preset>-<commit>`). The archive preserves executable permissions (`0755`) on the tool scripts (`tools/link/link_monitor.py`, `tools/flash/flash_serial.py`, `tools/setup/vk_setup.py`, `tools/setup/vk_net.py`, `tools/setup/ntp_offset.py`, `tools/setup/vk`, and the Python log tools), so you can invoke them directly or with `python3`.
 
 The tools detect the bundle and automatically use its generated message definitions, parameter metadata, and firmware images as defaults without extra `--msg-dir`, `--param-meta`, or `--build` flags.
 
@@ -47,7 +47,7 @@ tools/setup/ntp_offset.py pool.ntp.org
 ssh user@companion python3 - pool.ntp.org < tools/setup/ntp_offset.py
 ```
 
-The bundle also includes the udev rules (`tools/setup/udev/99-vehkernel.rules`) and optional user `systemd` templates (`tools/setup/systemd/vehkernel-bridge.service`, `tools/setup/systemd/bridge.env.example`).
+The bundle also includes the CycloneDDS network profile template (`tools/setup/cyclonedds/networks.toml.example`), the udev rules (`tools/setup/udev/99-vehkernel.rules`), and optional user `systemd` templates (`tools/setup/systemd/vehkernel-bridge.service`, `tools/setup/systemd/bridge.env.example`).
 
 ### Monitoring and checks
 
