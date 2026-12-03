@@ -221,6 +221,7 @@ class LiveRos2Monitor:
         )
         self._cached_state_bytes: bytes = b"{}"
         self._last_commit_note = ""
+        self._pinned_stages: dict[str, dict[str, Any]] = {}
 
         self.reload_profile()
         self._rebuild_cached_bytes()
@@ -616,6 +617,7 @@ class LiveRos2Monitor:
             "motion": self._motion.snapshot(),
             "wheel_eval": self._last_wheel_eval,
             "lidar_cal": self._lidar_cal.status(),
+            "pinned_stages": dict(self._pinned_stages),
             "last_commit_note": self._last_commit_note,
         }
 
@@ -850,13 +852,149 @@ class LiveRos2Monitor:
         self._rebuild_cached_bytes()
         return ev
 
+    def pin_stage(self, stage: str, label: str = "") -> dict[str, Any]:
+        """Pins the current smoothed reading for one verification stage into the report session."""
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%SZ")
+        suffix = f" ({label.strip()})" if label.strip() else ""
+        with self._lock:
+            f = self._cached_floor
+            a = self._cached_align
+            m = self._motion.snapshot()
+            w = self._last_wheel_eval
+
+            if stage == "floor":
+                if not f.has_data:
+                    raise ValueError("No RGB-D floor data available to pin")
+                entry: dict[str, Any] = {
+                    "captured_at": now_iso,
+                    "current_floor_median_z_mm": f.current_floor_median_z_mm,
+                    "solved_pitch_deg": f.solved_pitch_deg,
+                    "solved_roll_deg": f.solved_roll_deg,
+                    "rms_mm": f.rms_mm,
+                    "inlier_ratio": f.inlier_ratio,
+                    "pass": bool(f.current_pass and f.ready),
+                    "summary": (
+                        f"median_z={f.current_floor_median_z_mm} mm, pitch={f.solved_pitch_deg} deg, "
+                        f"roll={f.solved_roll_deg} deg, RMS={f.rms_mm} mm, inliers={f.inlier_ratio * 100:.1f}%{suffix}"
+                    ),
+                }
+            elif stage == "front_plane":
+                if a.delta_x_mm is None:
+                    raise ValueError("Front plane not detected by both LiDAR and RGB-D")
+                entry = {
+                    "captured_at": now_iso,
+                    "lidar_front_x_m": a.lidar_front_x_m,
+                    "cam_front_x_m": a.cam_front_x_m,
+                    "delta_x_mm": a.delta_x_mm,
+                    "pass": bool(a.front_pass),
+                    "summary": (
+                        f"LiDAR={a.lidar_front_x_m} m, Cam={a.cam_front_x_m} m, dX={a.delta_x_mm} mm{suffix}"
+                    ),
+                }
+            elif stage == "pole_target":
+                if a.delta_y_mm is None:
+                    raise ValueError("Foreground target not locked by both LiDAR and RGB-D")
+                entry = {
+                    "captured_at": now_iso,
+                    "lidar_target_xy": a.lidar_target_xy,
+                    "cam_target_xy": a.cam_target_xy,
+                    "delta_y_mm": a.delta_y_mm,
+                    "solved_yaw_deg": a.solved_yaw_deg,
+                    "yaw_confidence": a.yaw_confidence,
+                    "pass": bool(a.lateral_pass),
+                    "summary": (
+                        f"dY={a.delta_y_mm} mm (L={a.lidar_target_xy}, C={a.cam_target_xy}), "
+                        f"yaw={a.solved_yaw_deg} deg{suffix}"
+                    ),
+                }
+            elif stage in ("footprint_front", "footprint_rear", "footprint_left", "footprint_right"):
+                side = stage.removeprefix("footprint_")
+                clr = a.footprint_clearance_mm.get(side)
+                if clr is None:
+                    raise ValueError(f"No LiDAR points in footprint '{side}' corridor")
+                # Flush box should sit inside the zero-padding footprint safety margin (-30..0 mm).
+                ok = -30.0 <= float(clr) <= 0.0
+                entry = {
+                    "captured_at": now_iso,
+                    "side": side,
+                    "clearance_mm": clr,
+                    "pass": ok,
+                    "summary": f"{side} flush clearance={clr} mm (target -25..-10 mm, <= 0 mm){suffix}",
+                }
+            elif stage == "odom_line":
+                entry = {
+                    "captured_at": now_iso,
+                    "straight_dist_m": m["straight_dist_m"],
+                    "lateral_drift_m": m["lateral_drift_m"],
+                    "pass": bool(w["pass"]) if w else True,
+                    "summary": (
+                        f"odom={m['straight_dist_m']} m, lat={round((m['lateral_drift_m'] or 0.0) * 1000, 1)} mm"
+                        + (
+                            f", tape={w['measured_dist_m']} m, err={w['error_pct']}%, "
+                            f"suggested_R={w['suggested_wheel_radius_m']} m"
+                            if w
+                            else ""
+                        )
+                        + suffix
+                    ),
+                }
+            elif stage == "spin_test":
+                entry = {
+                    "captured_at": now_iso,
+                    "unwrapped_yaw_deg": m["unwrapped_yaw_deg"],
+                    "turns": m["turns"],
+                    "max_abs_pitch_drift_deg": m["max_abs_pitch_drift_deg"],
+                    "max_abs_roll_drift_deg": m["max_abs_roll_drift_deg"],
+                    "max_abs_accel_x_mps2": m["max_abs_accel_x_mps2"],
+                    "pass": bool(m["imu_spin_tilt_pass"]),
+                    "summary": (
+                        f"yaw={m['unwrapped_yaw_deg']} deg ({m['turns']} turns), "
+                        f"max pitch={m['max_abs_pitch_drift_deg']} deg, "
+                        f"max roll={m['max_abs_roll_drift_deg']} deg, "
+                        f"max |ax|={m['max_abs_accel_x_mps2']} m/s^2{suffix}"
+                    ),
+                }
+            else:
+                raise ValueError(f"Unknown pin stage: {stage}")
+
+            key = f"{stage}_{label.strip()}" if label.strip() else stage
+            self._pinned_stages[key] = entry
+
+        self._rebuild_cached_bytes()
+        return {"ok": True, "stage": key, "entry": entry, "message": f"Pinned {key}: {entry['summary']}"}
+
+    def clear_pinned_stages(self) -> dict[str, Any]:
+        with self._lock:
+            self._pinned_stages.clear()
+        self._rebuild_cached_bytes()
+        return {"ok": True, "message": "Cleared all pinned stage readings."}
+
     def save_verification_report(self, out_dir: Path | None = None) -> dict[str, Any]:
         """Writes timestamped Markdown + TOML verification reports to disk."""
         floor, align = self._run_one_analysis(fast_preview=False)
+        now = time.monotonic()
         with self._lock:
             motion = self._motion.snapshot()
             wheel_eval = self._last_wheel_eval
-            profile = self._build_state_dict_locked(time.monotonic())["profile"]
+            state = self._build_state_dict_locked(now)
+            profile = state["profile"]
+            effective_pose_source = state["effective_pose_source"]
+            live_tf = state["live_tf"]
+            pinned = dict(self._pinned_stages)
+
+            # Report the exact poses that were evaluated during analysis.
+            if effective_pose_source == "live_tf" and live_tf.get("available"):
+                rep_base_h = (
+                    float(live_tf["base_height_m"])
+                    if live_tf.get("base_height_m") is not None
+                    else float(profile["base_height_m"])
+                )
+                rep_lidar = live_tf["front_lidar"] or profile["front_lidar"]
+                rep_cam = live_tf["front_camera"] or profile["front_camera"]
+            else:
+                rep_base_h = float(profile["base_height_m"])
+                rep_lidar = profile["front_lidar"]
+                rep_cam = profile["front_camera"]
 
         target_dir = (out_dir if out_dir is not None else default_reports_dir()).expanduser()
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -865,27 +1003,38 @@ class LiveRos2Monitor:
         md_path = target_dir / f"{stem}.md"
         toml_path = target_dir / f"{stem}.toml"
 
+        tf_matches = bool(live_tf.get("matches_profile", True)) if live_tf.get("available") else True
+        tf_mismatches = list(live_tf.get("mismatch_details") or [])
+
         md_text = format_verification_report_md(
             vehicle_name=profile["vehicle"],
             profile_path=profile["profile_path"],
-            base_height_m=profile["base_height_m"],
-            lidar_pose=profile["front_lidar"],
-            camera_pose=profile["front_camera"],
+            base_height_m=rep_base_h,
+            lidar_pose=rep_lidar,
+            camera_pose=rep_cam,
             floor=floor,
             align=align,
             motion=motion,
             wheel_eval=wheel_eval,
+            effective_pose_source=effective_pose_source,
+            tf_matches_profile=tf_matches,
+            tf_mismatch_details=tf_mismatches,
+            pinned_stages=pinned,
         )
         toml_text = format_verification_report_toml(
             vehicle_name=profile["vehicle"],
             profile_path=profile["profile_path"],
-            base_height_m=profile["base_height_m"],
-            lidar_pose=profile["front_lidar"],
-            camera_pose=profile["front_camera"],
+            base_height_m=rep_base_h,
+            lidar_pose=rep_lidar,
+            camera_pose=rep_cam,
             floor=floor,
             align=align,
             motion=motion,
             wheel_eval=wheel_eval,
+            effective_pose_source=effective_pose_source,
+            tf_matches_profile=tf_matches,
+            tf_mismatch_details=tf_mismatches,
+            pinned_stages=pinned,
         )
         md_path.write_text(md_text, encoding="utf-8")
         toml_path.write_text(toml_text, encoding="utf-8")
@@ -969,6 +1118,12 @@ def create_http_server(monitor: Any, host: str = "0.0.0.0", port: int = 8765) ->
                 elif path == "/api/pose_source":
                     pose_source = str(body.get("pose_source", ""))
                     self._send_json(HTTPStatus.OK, monitor.set_pose_source(pose_source))
+                elif path == "/api/pin":
+                    stage = str(body.get("stage", ""))
+                    label = str(body.get("label", ""))
+                    self._send_json(HTTPStatus.OK, monitor.pin_stage(stage, label=label))
+                elif path == "/api/pin/clear":
+                    self._send_json(HTTPStatus.OK, monitor.clear_pinned_stages())
                 elif path == "/api/report/save":
                     self._send_json(HTTPStatus.OK, monitor.save_verification_report())
                 else:

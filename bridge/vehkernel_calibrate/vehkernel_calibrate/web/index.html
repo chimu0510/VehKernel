@@ -251,9 +251,11 @@
     <span class="pill" id="pillOdom">ODOM</span>
     <span class="pill" id="pillImu">IMU</span>
     <span class="pill" id="pillPerf">-- ms</span>
+    <span class="pill" id="pillPinned">Pinned: 0</span>
     <button id="btnPoseSource" onclick="togglePoseSource()">Pose: Active /tf_static</button>
     <button id="btnFreeze" onclick="toggleFreeze()">Freeze</button>
     <button onclick="postAction('/api/profile/reload', {})">Reload Profile</button>
+    <button onclick="postAction('/api/pin/clear', {})">Clear Pins</button>
     <button class="primary" onclick="saveReport()">Save Report</button>
   </div>
 </header>
@@ -298,6 +300,7 @@
     <div class="controls">
       <label class="chk"><input type="checkbox" id="chkUpdateZ" checked>Update camera Z from floor fit</label>
       <button id="btnCommitFloor" class="primary" disabled onclick="commitFloor()">Commit Tilt / Height</button>
+      <button onclick="pinStage('floor')">Pin Floor (1)</button>
     </div>
   </section>
 
@@ -328,6 +331,12 @@
     </div>
     <div class="controls">
       <button id="btnCommitYaw" class="primary" disabled onclick="commitYaw()">Commit RGB-D Yaw</button>
+      <button onclick="pinStage('front_plane')">Pin Front (2A)</button>
+      <button onclick="pinStage('pole_target')">Pin Pole (2B)</button>
+      <button onclick="pinStage('footprint_front')">Pin F</button>
+      <button onclick="pinStage('footprint_rear')">Pin R</button>
+      <button onclick="pinStage('footprint_left')">Pin L</button>
+      <button onclick="pinStage('footprint_right')">Pin Rgt</button>
     </div>
   </section>
 
@@ -349,6 +358,8 @@
       <span class="sub">Tape distance (m):</span>
       <input type="number" id="inpTape" value="2.00" step="0.05" min="0.1">
       <button onclick="evalWheel()">Eval WHL_RADIUS</button>
+      <button onclick="pinStage('odom_line')">Pin Line (4)</button>
+      <button onclick="pinStage('spin_test')">Pin Spin (5)</button>
       <span id="wheelEvalOut" class="sub"></span>
     </div>
     <div class="banner" id="lidarCalBanner">LiDAR Orientation: idle — click Start Spin to capture baseline scan.</div>
@@ -440,6 +451,10 @@ async function commitYaw() {
 
 async function lidarCal(action) {
   await postAction("/api/lidar_cal", { action });
+}
+
+async function pinStage(stage) {
+  await postAction("/api/pin", { stage });
 }
 
 async function evalWheel() {
@@ -722,6 +737,9 @@ function render(state) {
   const cm = state.compute_ms;
   $("pillPerf").textContent = cm !== undefined ? `BG ${cm.toFixed(0)}ms` : "-- ms";
   $("pillPerf").className = "pill " + (cm !== undefined && cm < 80 ? "ok" : "warn");
+  const pinnedCount = Object.keys(state.pinned_stages || {}).length;
+  $("pillPinned").textContent = `Pinned: ${pinnedCount}`;
+  $("pillPinned").className = "pill " + (pinnedCount > 0 ? "ok" : "");
 
   // Panel 1: Floor
   const f = state.floor;

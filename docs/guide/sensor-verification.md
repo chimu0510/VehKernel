@@ -172,9 +172,11 @@ For ground vehicles combining a 2D LiDAR (~40 cm above floor) with a short-range
 
 ## Archiving Experimental Reports
 
+While progressing through Stages 1–5 in the Web UI, click the per-stage **Pin** buttons (**Pin Floor (1)**, **Pin Front (2A)**, **Pin Pole (2B)**, **Pin F / R / L / Rgt**, **Pin Line (4)**, **Pin Spin (5)**) to capture each stage's smoothed measurement before moving the box or target (the header shows the pinned count and a **Clear Pins** button).
+
 Click **Save Report** in the Web UI (or press `[s]` in CLI mode) at the end of a run to write paired timestamped reports under `~/.local/share/vehkernel/reports/`:
 
-- `<vehicle>-<UTC-timestamp>.md` — human-readable summary table ready to paste into a pull request or Hardware Check ticket.
-- `<vehicle>-<UTC-timestamp>.toml` — machine-readable snapshot of the active poses, residuals, footprint clearances, odometry metrics, and wheel-radius evaluation.
+- `<vehicle>-<UTC-timestamp>.md` — human-readable summary table recording the active pose source (`live_tf` vs `profile`, plus any `/tf_static` mismatch), live snapshot checks, and all pinned stage measurements ready to paste into a pull request or Hardware Check ticket.
+- `<vehicle>-<UTC-timestamp>.toml` — machine-readable snapshot of the evaluated poses, pose source, residuals, footprint clearances, odometry metrics, wheel-radius evaluation, and `[pinned.*]` stage entries.
 
 > **Important**: `robot_state_publisher` loads sensor poses from the vehicle profile once at startup. Whenever you commit a pose update from `vk_verify` or `vk_calibrate`, restart `navigation.launch.py` before running the next verification check.

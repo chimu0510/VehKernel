@@ -10,6 +10,7 @@ import threading
 import time
 import tomllib
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -27,7 +28,7 @@ from vehkernel_calibrate.core.live_verify import (
     quaternion_to_rpy_deg,
 )
 from vehkernel_calibrate.core.math_extrinsics import LaserScan2D, _rotate_rpy_deg
-from vehkernel_calibrate.web.live_monitor import create_http_server
+from vehkernel_calibrate.web.live_monitor import LiveRos2Monitor, create_http_server
 
 
 def _link_to_optical(pt: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -712,3 +713,168 @@ def test_analyze_floor_frame_ignores_far_wall_beyond_2_2m() -> None:
     assert res.solved_roll_deg == pytest.approx(-0.5, abs=0.4)
     assert res.solved_pitch_deg == pytest.approx(3.5, abs=0.4)
     assert res.solved_camera_z_m == pytest.approx(cam_z, abs=0.008)
+
+
+def test_default_rgbd_max_depth_and_pinned_reports_with_pose_source() -> None:
+    from vehkernel_calibrate.core.math_extrinsics import DEFAULT_RGBD_MAX_DEPTH_M
+
+    assert DEFAULT_RGBD_MAX_DEPTH_M == pytest.approx(2.2, abs=1e-6)
+
+    floor = analyze_floor_frame(
+        _make_floor_cloud(roll_deg=0.0, pitch_deg=3.5, cam_height_above_floor_m=0.279),
+        camera_xyz=(0.125, 0.0375, 0.0364),
+        camera_rpy_deg=(0.0, 3.5, 0.0),
+        base_height_m=0.2426,
+    )
+    align = analyze_lidar_camera_alignment(
+        _make_room_scan(),
+        [],
+        lidar_xyz=(-0.085, 0.0, 0.155),
+        lidar_rpy_deg=(0.0, 0.0, 1.71),
+        camera_xyz=(0.125, 0.0375, 0.0364),
+        camera_rpy_deg=(0.0, 3.5, -0.4),
+        footprint_polygon=[(0.155, 0.355), (0.155, -0.355), (-0.480, -0.355), (-0.480, 0.355)],
+        run_yaw_solver=False,
+    )
+    pinned = {
+        "front_plane_1.0m": {
+            "captured_at": "20:10:00Z",
+            "lidar_front_x_m": 1.002,
+            "cam_front_x_m": 1.008,
+            "delta_x_mm": 6.0,
+            "pass": True,
+            "summary": "LiDAR=1.002 m, Cam=1.008 m, dX=6.0 mm",
+        },
+        "footprint_front": {
+            "captured_at": "20:11:00Z",
+            "side": "front",
+            "clearance_mm": -18.0,
+            "pass": True,
+            "summary": "front flush clearance=-18.0 mm",
+        },
+    }
+    toml_str = format_verification_report_toml(
+        vehicle_name="wheeltec-4wd-diff",
+        profile_path="/tmp/wheeltec-4wd-diff.toml",
+        base_height_m=0.2426,
+        lidar_pose={"xyz": [-0.085, 0.0, 0.155], "rpy_deg": [0.0, 0.0, 1.71]},
+        camera_pose={"xyz": [0.125, 0.0375, 0.0364], "rpy_deg": [0.0, 3.5, -0.4]},
+        floor=floor,
+        align=align,
+        motion=MotionTracker().snapshot(),
+        effective_pose_source="live_tf",
+        tf_matches_profile=False,
+        tf_mismatch_details=["front_camera.rpy: TF [0, 7.66, 2.1] != [0, 3.5, -0.4]"],
+        pinned_stages=pinned,
+    )
+    parsed = tomllib.loads(toml_str)
+    assert parsed["effective_pose_source"] == "live_tf"
+    assert parsed["tf_matches_profile"] is False
+    assert parsed["pinned"]["front_plane_1.0m"]["delta_x_mm"] == pytest.approx(6.0)
+    assert parsed["pinned"]["footprint_front"]["clearance_mm"] == pytest.approx(-18.0)
+
+    md_str = format_verification_report_md(
+        vehicle_name="wheeltec-4wd-diff",
+        profile_path="/tmp/wheeltec-4wd-diff.toml",
+        base_height_m=0.2426,
+        lidar_pose={"xyz": [-0.085, 0.0, 0.155], "rpy_deg": [0.0, 0.0, 1.71]},
+        camera_pose={"xyz": [0.125, 0.0375, 0.0364], "rpy_deg": [0.0, 3.5, -0.4]},
+        floor=floor,
+        align=align,
+        motion=MotionTracker().snapshot(),
+        effective_pose_source="live_tf",
+        tf_matches_profile=False,
+        tf_mismatch_details=["front_camera.rpy mismatch"],
+        pinned_stages=pinned,
+    )
+    assert "`live_tf`" in md_str
+    assert "MISMATCH" in md_str
+    assert "## Pinned Stage Measurements" in md_str
+    assert "`front_plane_1.0m`" in md_str
+
+    # Verify HTTP /api/pin and /api/pin/clear endpoints.
+    class _PinMonitor:
+        def __init__(self) -> None:
+            self.pinned: dict[str, str] = {}
+
+        def pin_stage(self, stage: str, label: str = "") -> dict[str, Any]:
+            self.pinned[stage] = label
+            return {"ok": True, "stage": stage}
+
+        def clear_pinned_stages(self) -> dict[str, Any]:
+            self.pinned.clear()
+            return {"ok": True}
+
+    mon = _PinMonitor()
+    server = create_http_server(mon, host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/pin",
+            data=json.dumps({"stage": "front_plane", "label": "1.0m"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            assert resp.status == 200
+            assert json.loads(resp.read().decode("utf-8"))["stage"] == "front_plane"
+        assert mon.pinned == {"front_plane": "1.0m"}
+
+        req_clear = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/pin/clear",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_clear, timeout=3) as resp:
+            assert resp.status == 200
+        assert mon.pinned == {}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_live_monitor_pin_stage_and_save_report(tmp_path: Path) -> None:
+    mon = LiveRos2Monitor(vehicle="wheeltec-4wd-diff")
+
+    with pytest.raises(ValueError, match="No RGB-D floor data"):
+        mon.pin_stage("floor")
+    with pytest.raises(ValueError, match="Unknown pin stage"):
+        mon.pin_stage("nonexistent")
+
+    live_cam_xyz = (0.125, 0.0375, 0.0364)
+    live_cam_rpy = (0.0, 5.2, 1.5)
+    with mon._lock:
+        mon._latest_cloud = _make_floor_cloud(roll_deg=0.0, pitch_deg=5.2, cam_height_above_floor_m=0.279)
+        mon._latest_cloud_t = time.monotonic()
+        mon._latest_scan = _make_room_scan()
+        mon._latest_scan_t = time.monotonic()
+        mon._tf_static[("base_link", "front_camera_link")] = (live_cam_xyz, live_cam_rpy)
+        mon._latest_tf_static_t = time.monotonic()
+
+    mon._run_one_analysis(fast_preview=False)
+
+    res_floor = mon.pin_stage("floor", "run 1.0")
+    assert res_floor["ok"] is True
+    assert res_floor["stage"] == "floor_run 1.0"
+
+    res_line = mon.pin_stage("odom_line")
+    assert res_line["ok"] is True
+    res_spin = mon.pin_stage("spin_test")
+    assert res_spin["ok"] is True
+
+    saved = mon.save_verification_report(out_dir=tmp_path)
+    assert saved["ok"] is True
+    toml_text = Path(saved["toml_path"]).read_text(encoding="utf-8")
+    parsed = tomllib.loads(toml_text)
+    assert parsed["effective_pose_source"] == "live_tf"
+    assert parsed["tf_matches_profile"] is False
+    assert parsed["poses"]["front_camera"]["rpy_deg"] == pytest.approx(list(live_cam_rpy), abs=1e-3)
+    assert "floor_run 1.0" in parsed["pinned"]
+    assert "odom_line" in parsed["pinned"]
+    assert "spin_test" in parsed["pinned"]
+
+    mon.clear_pinned_stages()
+    assert mon.get_snapshot()["pinned_stages"] == {}

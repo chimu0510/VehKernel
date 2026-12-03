@@ -1428,6 +1428,12 @@ class LidarSpinCalibrator:
         }
 
 
+def _toml_key(key: str) -> str:
+    if key and all(ch.isascii() and (ch.isalnum() or ch in "_-") for ch in key):
+        return key
+    return _toml_val(key)
+
+
 def _toml_val(val: Any) -> str:
     if isinstance(val, bool):
         return "true" if val else "false"
@@ -1454,6 +1460,10 @@ def format_verification_report_toml(
     align: AlignmentPreview,
     motion: Mapping[str, Any],
     wheel_eval: Mapping[str, Any] | None = None,
+    effective_pose_source: str = "profile",
+    tf_matches_profile: bool = True,
+    tf_mismatch_details: Sequence[str] = (),
+    pinned_stages: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> str:
     """Formats a reproducible TOML accuracy verification report."""
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -1462,7 +1472,13 @@ def format_verification_report_toml(
         f"vehicle = {_toml_val(vehicle_name)}",
         f"profile_path = {_toml_val(profile_path)}",
         f"created_at = {_toml_val(now)}",
+        f"effective_pose_source = {_toml_val(effective_pose_source)}",
+        f"tf_matches_profile = {_toml_val(tf_matches_profile)}",
         f"base_height_m = {_toml_val(base_height_m)}",
+    ]
+    if tf_mismatch_details:
+        lines.append(f"tf_mismatch_details = {_toml_val(list(tf_mismatch_details))}")
+    lines.extend([
         "",
         "[poses.front_lidar]",
         f"xyz = {_toml_val(list(lidar_pose['xyz']))}",
@@ -1476,7 +1492,7 @@ def format_verification_report_toml(
         f"ready = {_toml_val(floor.ready)}",
         f"current_pass = {_toml_val(floor.current_pass)}",
         f"inlier_ratio = {_toml_val(floor.inlier_ratio)}",
-    ]
+    ])
     for key, val in (
         ("rms_mm", floor.rms_mm),
         ("solved_roll_deg", floor.solved_roll_deg),
@@ -1535,6 +1551,15 @@ def format_verification_report_toml(
             if val is not None:
                 lines.append(f"{key} = {_toml_val(val)}")
 
+    if pinned_stages:
+        for stage_id in sorted(pinned_stages):
+            stage_data = pinned_stages[stage_id]
+            lines.append("")
+            lines.append(f"[pinned.{_toml_key(str(stage_id))}]")
+            for key, val in sorted(stage_data.items()):
+                if val is not None and not isinstance(val, Mapping):
+                    lines.append(f"{key} = {_toml_val(val)}")
+
     return "\n".join(lines) + "\n"
 
 
@@ -1549,6 +1574,10 @@ def format_verification_report_md(
     align: AlignmentPreview,
     motion: Mapping[str, Any],
     wheel_eval: Mapping[str, Any] | None = None,
+    effective_pose_source: str = "profile",
+    tf_matches_profile: bool = True,
+    tf_mismatch_details: Sequence[str] = (),
+    pinned_stages: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> str:
     """Formats a human-readable Markdown hardware verification report."""
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -1561,15 +1590,17 @@ def format_verification_report_md(
     def _badge(ok: bool) -> str:
         return "PASS" if ok else "CHECK"
 
+    tf_status = "matches profile" if tf_matches_profile else "MISMATCH (" + "; ".join(tf_mismatch_details) + ")"
     lines = [
         f"# Verification Report: `{vehicle_name}`",
         "",
         f"- **Timestamp**: {now}",
         f"- **Profile**: `{profile_path}` (`base_height = {base_height_m:.4f} m`)",
+        f"- **Pose Source**: `{effective_pose_source}` (`/tf_static`: {tf_status})",
         f"- **front_lidar**: `xyz = {list(lidar_pose['xyz'])}`, `rpy_deg = {list(lidar_pose['rpy_deg'])}`",
         f"- **front_camera**: `xyz = {list(camera_pose['xyz'])}`, `rpy_deg = {list(camera_pose['rpy_deg'])}`",
         "",
-        "## Summary Checks",
+        "## Live Snapshot Checks",
         "",
         "| Check | Measured | Threshold | Status |",
         "| :--- | :--- | :--- | :---: |",
@@ -1636,4 +1667,18 @@ def format_verification_report_md(
                 f"-> suggested `{wheel_eval['suggested_wheel_radius_m']} m`"
             ),
         ])
+    if pinned_stages:
+        lines.extend([
+            "",
+            "## Pinned Stage Measurements",
+            "",
+            "| Stage | Summary | Status |",
+            "| :--- | :--- | :---: |",
+        ])
+        for stage_id in sorted(pinned_stages):
+            st = pinned_stages[stage_id]
+            summary = str(st.get("summary", ""))
+            ok = st.get("pass")
+            status = _badge(bool(ok)) if isinstance(ok, bool) else "INFO"
+            lines.append(f"| `{stage_id}` | {summary} | {status} |")
     return "\n".join(lines) + "\n"
