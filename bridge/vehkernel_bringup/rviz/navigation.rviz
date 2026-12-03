@@ -71,7 +71,7 @@ Visualization Manager:
       Topic:
         Value: /local_costmap/costmap
         Reliability Policy: Reliable
-        Durability Policy: Volatile
+        Durability Policy: Transient Local
         History Policy: Keep Last
         Depth: 1
       Update Topic:
