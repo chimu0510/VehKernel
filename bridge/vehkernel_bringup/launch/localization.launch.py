@@ -238,13 +238,14 @@ def _launch_setup(context, *_args, **_kwargs):
             # In localization mode the map graph is frozen: match live scans against local
             # multi-neighbor merged scans (ProximityPathMaxNeighbors=10) rather than the full
             # global scan map, because createGlobalScanMap() concatenates raw scans without
-            # ray-tracing and blurs far corners with distant grazing hits into a 30-40 cm thick
-            # ghost band that traps ICP. Keep RGB-D BoW global loop closure active and use
-            # Point-to-Point ICP on rtabmap (icp_odometry stays on Point-to-Plane) with
-            # OutlierRatio=0.90 so narrow-corridor end-walls are not trimmed.
+            # ray-tracing and blurs far corners with distant grazing hits. Disable the 10-pose
+            # odom cache and Vertigo robust kernel in localization mode so stale smoothed poses
+            # never outvote and zero-weight valid ICP corrections after narrow corridors.
             rtabmap_overrides.update({
                 "RGBD/ProximityGlobalScanMap": "false",
                 "RGBD/ProximityMergedScanCovFactor": "10.0",
+                "RGBD/MaxOdomCacheSize": "0",
+                "Optimizer/Robust": "false",
                 "RGBD/LinearUpdate": "0.1",
                 "RGBD/AngularUpdate": "0.1",
                 "Icp/PointToPlane": "false",

@@ -625,6 +625,8 @@ interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800 }
     assert rt_loc["Mem/InitWMWithAllNodes"] == "true"
     assert rt_loc["RGBD/ProximityGlobalScanMap"] == "false"
     assert rt_loc["RGBD/ProximityMergedScanCovFactor"] == "10.0"
+    assert rt_loc["RGBD/MaxOdomCacheSize"] == "0"
+    assert rt_loc["Optimizer/Robust"] == "false"
     assert rt_loc["RGBD/LinearUpdate"] == "0.1"
     assert rt_loc["RGBD/AngularUpdate"] == "0.1"
     assert rt_loc["Icp/PointToPlane"] == "false"
@@ -644,6 +646,10 @@ def test_nav2_base_transform_tolerances() -> None:
     assert follow["transform_tolerance"] == 0.25
     assert follow["allow_reversing"] is True
     assert follow["use_rotate_to_heading"] is False
+    assert follow["use_velocity_scaled_lookahead_dist"] is True
+    assert follow["min_lookahead_dist"] == 0.35
+    assert follow["max_lookahead_dist"] == 0.65
+    assert follow["max_angular_accel"] == 1.2
     assert follow["max_allowed_time_to_collision_up_to_carrot"] == 0.80
     assert follow["use_cost_regulated_linear_velocity_scaling"] is True
 
