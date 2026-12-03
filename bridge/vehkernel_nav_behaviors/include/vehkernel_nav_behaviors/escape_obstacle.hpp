@@ -2,6 +2,7 @@
 // Nav2 TimedBehavior plugin that escapes grazing wall collisions (ADR-0029).
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include "nav2_behaviors/timed_behavior.hpp"
@@ -21,7 +22,7 @@ public:
     nav2_core::CostmapInfoType getResourceInfo() override { return nav2_core::CostmapInfoType::LOCAL; }
 
 private:
-    enum class Stage {
+    enum class Stage : std::uint8_t {
         Unpin,
         Reposition,
     };

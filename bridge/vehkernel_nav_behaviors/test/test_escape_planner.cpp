@@ -63,6 +63,9 @@ TEST(EscapePlannerTest, FrontLeftCornerGrazeTurnsRightToClear)
 
     const auto plan = plan_escape(start, oracle);
     ASSERT_TRUE(plan.has_value());
+    if (!plan.has_value()) {
+        return;
+    }
     EXPECT_EQ(plan->kind, EscapeKind::TurnRight);
     EXPECT_TRUE(plan->started_in_collision);
     EXPECT_DOUBLE_EQ(plan->linear_vel, 0.0);
@@ -80,6 +83,9 @@ TEST(EscapePlannerTest, FrontRightCornerGrazeTurnsLeftToClear)
 
     const auto plan = plan_escape(start, oracle);
     ASSERT_TRUE(plan.has_value());
+    if (!plan.has_value()) {
+        return;
+    }
     EXPECT_EQ(plan->kind, EscapeKind::TurnLeft);
     EXPECT_TRUE(plan->started_in_collision);
     EXPECT_DOUBLE_EQ(plan->linear_vel, 0.0);
@@ -103,6 +109,9 @@ TEST(EscapePlannerTest, RearLeftTailPinchRespectsOppositeWall)
 
     const auto plan = plan_escape(start, oracle);
     ASSERT_TRUE(plan.has_value());
+    if (!plan.has_value()) {
+        return;
+    }
     EXPECT_EQ(plan->kind, EscapeKind::TurnLeft);
     EXPECT_GT(plan->target_yaw, 0.0);
     EXPECT_TRUE(oracle(plan->target_pose));
@@ -113,7 +122,8 @@ TEST(EscapePlannerTest, FrontBumperGrazeFallsBackToBackwardEscape)
     // A continuous wall directly across the front bumper prevents both pure spins from clearing quickly,
     // so the planner falls back to backing away.
     std::vector<Point2D> wall;
-    for (double y = -0.50; y <= 0.50; y += 0.04) {
+    for (int i = 0; i <= 25; ++i) {
+        const double y = -0.50 + 0.04 * static_cast<double>(i);
         wall.push_back({0.13, y});
         wall.push_back({0.18, y});
     }
@@ -123,6 +133,9 @@ TEST(EscapePlannerTest, FrontBumperGrazeFallsBackToBackwardEscape)
 
     const auto plan = plan_escape(start, oracle);
     ASSERT_TRUE(plan.has_value());
+    if (!plan.has_value()) {
+        return;
+    }
     EXPECT_LT(plan->linear_vel, 0.0);
     EXPECT_GT(plan->target_dist, 0.0);
     EXPECT_TRUE(oracle(plan->target_pose));
@@ -138,6 +151,9 @@ TEST(EscapePlannerTest, BarelyFreeWithLeftObstacleTurnsRightIntoOpenSpace)
 
     const auto plan = plan_escape(start, oracle);
     ASSERT_TRUE(plan.has_value());
+    if (!plan.has_value()) {
+        return;
+    }
     EXPECT_EQ(plan->kind, EscapeKind::TurnRight);
     EXPECT_FALSE(plan->started_in_collision);
     EXPECT_LT(plan->target_yaw, 0.0);
@@ -162,7 +178,8 @@ TEST(EscapePlannerTest, RepositionBacksOutWhenCorridorBehindIsOpen)
 {
     // Obstacle sits 0.20 m ahead of the front bumper while behind is wide open.
     std::vector<Point2D> wall;
-    for (double y = -0.50; y <= 0.50; y += 0.04) {
+    for (int i = 0; i <= 25; ++i) {
+        const double y = -0.50 + 0.04 * static_cast<double>(i);
         wall.push_back({0.35, y});
     }
     const auto oracle = make_obstacle_oracle(std::move(wall));
@@ -171,6 +188,9 @@ TEST(EscapePlannerTest, RepositionBacksOutWhenCorridorBehindIsOpen)
 
     const auto repo = plan_reposition(start, oracle);
     ASSERT_TRUE(repo.has_value());
+    if (!repo.has_value()) {
+        return;
+    }
     EXPECT_EQ(repo->kind, EscapeKind::Backward);
     EXPECT_LT(repo->linear_vel, 0.0);
     EXPECT_GE(repo->target_dist, 0.25);
@@ -181,7 +201,8 @@ TEST(EscapePlannerTest, RepositionDrivesForwardWhenWallIsBehind)
 {
     // Obstacle sits 0.15 m behind the rear bumper while ahead is wide open.
     std::vector<Point2D> wall;
-    for (double y = -0.50; y <= 0.50; y += 0.04) {
+    for (int i = 0; i <= 25; ++i) {
+        const double y = -0.50 + 0.04 * static_cast<double>(i);
         wall.push_back({-0.61, y});
     }
     const auto oracle = make_obstacle_oracle(std::move(wall));
@@ -190,6 +211,9 @@ TEST(EscapePlannerTest, RepositionDrivesForwardWhenWallIsBehind)
 
     const auto repo = plan_reposition(start, oracle);
     ASSERT_TRUE(repo.has_value());
+    if (!repo.has_value()) {
+        return;
+    }
     EXPECT_EQ(repo->kind, EscapeKind::Forward);
     EXPECT_GT(repo->linear_vel, 0.0);
     EXPECT_GE(repo->target_dist, 0.25);
@@ -200,7 +224,8 @@ TEST(EscapePlannerTest, TwoStageEscapeRotatesRightThenBacksClearOfCorner)
 {
     // Corner grazing front-left plus a wall further ahead; open corridor behind.
     std::vector<Point2D> obstacles{{0.12, 0.305}, {0.10, 0.33}, {0.08, 0.36}};
-    for (double y = -0.40; y <= 0.40; y += 0.05) {
+    for (int i = 0; i <= 16; ++i) {
+        const double y = -0.40 + 0.05 * static_cast<double>(i);
         obstacles.push_back({0.32, y});
     }
     const auto oracle = make_obstacle_oracle(std::move(obstacles));
@@ -210,12 +235,18 @@ TEST(EscapePlannerTest, TwoStageEscapeRotatesRightThenBacksClearOfCorner)
     // Stage 1: rotate right to unpin front-left corner.
     const auto stage1 = plan_escape(start, oracle);
     ASSERT_TRUE(stage1.has_value());
+    if (!stage1.has_value()) {
+        return;
+    }
     EXPECT_EQ(stage1->kind, EscapeKind::TurnRight);
     ASSERT_TRUE(oracle(stage1->target_pose));
 
     // Stage 2: immediately back out from the rotated pose so (x, y) leaves the corner.
     const auto stage2 = plan_reposition(stage1->target_pose, oracle);
     ASSERT_TRUE(stage2.has_value());
+    if (!stage2.has_value()) {
+        return;
+    }
     EXPECT_EQ(stage2->kind, EscapeKind::Backward);
     EXPECT_LT(stage2->linear_vel, 0.0);
     EXPECT_GE(stage2->target_dist, 0.25);

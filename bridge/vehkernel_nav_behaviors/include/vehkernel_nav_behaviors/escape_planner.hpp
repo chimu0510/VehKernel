@@ -2,6 +2,7 @@
 // Pure escape maneuver planner for polygon-aware Nav2 recovery (ADR-0029).
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string_view>
@@ -14,7 +15,7 @@ struct Pose2D {
     double theta{0.0};
 };
 
-enum class EscapeKind {
+enum class EscapeKind : std::uint8_t {
     TurnRight,
     TurnLeft,
     ArcForwardRight,
