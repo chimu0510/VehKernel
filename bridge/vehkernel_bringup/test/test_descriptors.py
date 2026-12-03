@@ -625,9 +625,12 @@ interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800 }
     assert rt_loc["RGBD/ProximityGlobalScanMap"] == "true"
     assert rt_loc["RGBD/LinearUpdate"] == "0.1"
     assert rt_loc["RGBD/AngularUpdate"] == "0.1"
+    assert rt_loc["Icp/PointToPlane"] == "false"
     assert rt_loc["Icp/MaxCorrespondenceDistance"] == "0.50"
     assert rt_loc["Icp/MaxTranslation"] == "1.5"
-    assert rt_loc["Icp/CorrespondenceRatio"] == "0.25"
+    assert rt_loc["Icp/CorrespondenceRatio"] == "0.20"
+    assert rt_loc["Icp/Iterations"] == "30"
+    assert merged_loc["icp_odometry"]["ros__parameters"]["Icp/PointToPlane"] == "true"
 
 
 def test_nav2_base_transform_tolerances() -> None:

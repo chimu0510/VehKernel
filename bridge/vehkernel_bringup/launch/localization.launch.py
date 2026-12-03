@@ -236,14 +236,19 @@ def _launch_setup(context, *_args, **_kwargs):
         }
         if loc.mode == "localization":
             # In localization mode the map graph is frozen: match live scans against the assembled
-            # global scan map with wider capture basins for /initialpose clicks and office clutter.
+            # global scan map with Point-to-Point ICP (stored 2D scans are XYI without normals, so
+            # estimating normals on the merged global cloud from a single origin flips ~50% of wall
+            # normals and causes libpointmatcher to reject valid correspondences). Keep icp_odometry
+            # on Point-to-Plane. One-to-many proximity doubles CorrespondenceRatio internally, so
+            # 0.20 yields an effective 0.40 threshold tolerant of dynamic office clutter.
             rtabmap_overrides.update({
                 "RGBD/ProximityGlobalScanMap": "true",
                 "RGBD/LinearUpdate": "0.1",
                 "RGBD/AngularUpdate": "0.1",
+                "Icp/PointToPlane": "false",
                 "Icp/MaxCorrespondenceDistance": "0.50",
                 "Icp/MaxTranslation": "1.5",
-                "Icp/CorrespondenceRatio": "0.25",
+                "Icp/CorrespondenceRatio": "0.20",
             })
         icp_odom_overrides: dict = {
             "use_sim_time": use_sim_time,
