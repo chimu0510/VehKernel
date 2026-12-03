@@ -3,14 +3,14 @@
 # base_link origin sits on the top deck surface directly above the front driven wheel axle centerline (ICR for differential turns).
 # Chassis geometry: WHL_RADIUS = 0.1065 m (0.213 m pneumatic tire; verify loaded rolling radius), rear passive wheel = 0.203 m, WHL_TRACK = 0.573 m, MOT_CPR = 36000 (MD60N_18, 4 x 500 x 18).
 # Top deck (500 mm x 490 mm, X: +0.070..-0.430 m, Y: +-0.245 m) sits 0.243 m (front) / 0.240 m (rear) above ground (-0.34 deg pitch, nose up); base_height = 0.2426 m at x = 0.
-# Physical envelope: X in [-0.465, +0.135] m (rear passive wheels -0.465 m, camera housing front +0.130..+0.135 m), Y in [-0.330, +0.330] m (0.660 m total width with tires); footprint adds 15-25 mm margin because local_costmap uses zero padding.
+# Physical envelope: X in [-0.465, +0.135] m (rear passive wheels -0.465 m, camera housing front +0.130..+0.135 m), Y in [-0.330, +0.330] m (0.660 m total width with tires); footprint adds 10 mm side and 15-25 mm fore-aft margin because local_costmap uses zero padding.
 # Onboard IMU (C50C ICM20948) relative to base_link: xyz = [-0.320, 0.0155, -0.066] m.
 # Limits stay below MOT_OUT_MAX = 0.3 so Nav2 does not plan past the MCU output cap.
 
 name = "wheeltec-4wd-diff"
 
 [footprint]
-polygon = [[0.155, 0.355], [0.155, -0.355], [-0.480, -0.355], [-0.480, 0.355]]
+polygon = [[0.155, 0.340], [0.155, -0.340], [-0.480, -0.340], [-0.480, 0.340]]
 base_height = 0.2426
 
 [limits]

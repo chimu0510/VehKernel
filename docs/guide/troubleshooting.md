@@ -200,7 +200,7 @@ tools/setup/vk_setup.py --role <dev|flash|companion|desktop> --check
 ### SLAM map warps rectangular rooms or robot heading looks tilted against walls
 
 - **Cause:** Two common calibration mismatches cause `slam_toolbox` scan matching to fight wheel odometry:
-  1. **Wheel geometry or CPR mismatch**: default MCU values (`WHL_RADIUS = 0.05` m, `WHL_TRACK = 0.20` m) disagree with the physical chassis (for example `wheeltec-4wd-diff` / `four_wheel_diff_bs` needs `WHL_RADIUS = 0.1075` m, `WHL_TRACK = 0.573` m, and `MOTn_CPR = 36000` for `MD60N_18` or `94000` for `MD60N_47`), causing `/odom` distance and turning rate to fight LiDAR scan matching and bend straight walls.
+  1. **Wheel geometry or CPR mismatch**: default MCU values (`WHL_RADIUS = 0.05` m, `WHL_TRACK = 0.20` m) disagree with the physical chassis (for example `wheeltec-4wd-diff` / `four_wheel_diff_bs` needs `WHL_RADIUS = 0.1065` m nominal / `0.106` m loaded, `WHL_TRACK = 0.573` m, and `MOTn_CPR = 36000` for `MD60N_18` or `94000` for `MD60N_47`), causing `/odom` distance and turning rate to fight LiDAR scan matching and bend straight walls.
   2. **Uncalibrated LiDAR mount yaw or stale profile path**: a 2–3° physical yaw twist on the LiDAR makes walls appear tilted relative to `base_link` and introduces crabbing corrections when driving straight.
 - **Fix:**
   1. Verify wheel odometry scale by driving 1.0 m in a straight line and confirming `/odom` displacement matches ~1.0 m. Update `WHL_RADIUS`, `WHL_TRACK`, and `MOTn_CPR` if needed, wait for Flash save, and **reboot the MCU**.

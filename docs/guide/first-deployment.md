@@ -113,7 +113,7 @@ Use the dependency-locked guided calibrator `vk_calibrate` ([Vehicle Calibration
 
 Follow the prompts in dependency order:
 
-1. **L0 (`board_orientation`, `frame_geometry`)**: set `SENS_BOARD_ROT`, `FRAME_TYPE`, `WHL_RADIUS`, and `WHL_TRACK` (for `wheeltec-4wd-diff` / `four_wheel_diff_bs` with `MD60N_18` motors: `FRAME_TYPE = 0`, `WHL_RADIUS = 0.1075` m, `WHL_TRACK = 0.573` m, `MOT1_CPR = MOT2_CPR = 36000`). Reset or power-cycle the MCU so `reboot_required` geometry parameters take effect.
+1. **L0 (`board_orientation`, `frame_geometry`)**: set `SENS_BOARD_ROT`, `FRAME_TYPE`, `WHL_RADIUS`, and `WHL_TRACK` (for `wheeltec-4wd-diff` / `four_wheel_diff_bs` with `MD60N_18` motors: `FRAME_TYPE = 0`, `WHL_RADIUS = 0.1065` m nominal / `0.106` m loaded, `WHL_TRACK = 0.573` m, `MOT1_CPR = MOT2_CPR = 36000`). Reset or power-cycle the MCU so `reboot_required` geometry parameters take effect.
 2. **L1 (`gyro_bias`, `accel_6face`, `mag_3d`, `radio_rc`)**: calibrate stationary gyro bias, 6-face accelerometer offset/scale, 3D magnetometer ellipsoid, and RC stick bounds.
 3. **L2 (`board_alignment`, `motor_id`)**: measure fine board-to-body trim (`SENS_TRIM_*`), then run `motor_id` in Floor Auto-ID or Bench mode to bind wheel sides, motor polarity (`MOTn_REV`), hardware encoder channel (`MOTn_ENC_CH`), and encoder polarity (`MOTn_ENC_REV`).
 4. **L3 (`rgbd_tilt_height`, `lidar_orientation`, `rgbd_yaw`)**: with `sensors.launch.py` or `navigation.launch.py` running on the companion computer, calibrate camera tilt/height and LiDAR/camera yaw into `~/.config/vehkernel/vehicles/<vehicle>.toml`, then restart `navigation.launch.py` so `/tf_static` picks up the new extrinsics.
