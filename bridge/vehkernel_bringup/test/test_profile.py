@@ -454,7 +454,9 @@ def test_rpp_overlay_configures_limits_and_disables_local_inflation_for_polygon(
     assert fp_ctrl["rotate_to_heading_angular_vel"] == pytest.approx(1.8)
     assert local_p["inflation_layer"]["enabled"] is False
     assert local_p["footprint_padding"] == pytest.approx(0.0)
-    assert global_p["robot_radius"] == pytest.approx(0.135)
+    assert global_p["footprint"] == local_p["footprint"]
+    assert global_p["footprint_padding"] == pytest.approx(0.0)
+    assert "robot_radius" not in global_p
 
     circ_text = _base_profile_text().replace(
         "polygon = [[0.2, 0.15], [0.2, -0.15], [-0.2, -0.15], [-0.2, 0.15]]",

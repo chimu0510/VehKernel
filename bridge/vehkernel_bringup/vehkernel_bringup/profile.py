@@ -928,13 +928,13 @@ def generate_nav2_overlay(
             "footprint_padding": 0.0,
             "inflation_layer": {"enabled": False},
         }
-        # NavfnPlanner is a circular 2D planner that only enforces robot_radius as its
-        # impassable inscribed radius. Keep robot_radius close to half_width (half_width - 0.015)
-        # so global paths never cut corners closer than the chassis half-width while leaving
-        # narrow 0.80 m doorways passable (and centered by global_costmap inflation_layer).
-        half_width = max(abs(y) for _, y in profile.footprint.polygon)
+        # SmacPlannerHybrid checks the rotated polygon footprint at every (x, y, theta) pose
+        # against lethal obstacles while global_costmap inflation_layer centers paths down
+        # narrow corridors (inscribed_radius is min edge distance from base_link, so 90 cm
+        # corridors remain open while sideways turns are rejected).
         global_footprint_params: dict[str, Any] = {
-            "robot_radius": round(max(half_width - 0.015, 0.05), 3),
+            "footprint": f"[{pts_str}]",
+            "footprint_padding": 0.0,
         }
     else:
         local_footprint_params = {"robot_radius": profile.footprint.radius}

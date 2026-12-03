@@ -640,8 +640,25 @@ def test_nav2_base_transform_tolerances() -> None:
     yaml = pytest.importorskip("yaml")
     params_path = _PKG_ROOT / "params" / "nav2_base.yaml"
     data = yaml.safe_load(params_path.read_text(encoding="utf-8"))
-    assert data["controller_server"]["ros__parameters"]["FollowPath"]["transform_tolerance"] == 0.25
-    assert data["behavior_server"]["ros__parameters"]["transform_tolerance"] == 0.25
+    follow = data["controller_server"]["ros__parameters"]["FollowPath"]
+    assert follow["transform_tolerance"] == 0.25
+    assert follow["allow_reversing"] is True
+    assert follow["use_rotate_to_heading"] is False
+    assert follow["max_allowed_time_to_collision_up_to_carrot"] == 0.80
+    assert follow["use_cost_regulated_linear_velocity_scaling"] is True
+
+    planner = data["planner_server"]["ros__parameters"]["GridBased"]
+    assert planner["plugin"] == "nav2_smac_planner::SmacPlannerHybrid"
+    assert planner["motion_model_for_search"] == "REEDS_SHEPP"
+    assert planner["minimum_turning_radius"] == 0.30
+    assert planner["cache_obstacle_heuristic"] is True
+
+    behaviors = data["behavior_server"]["ros__parameters"]
+    assert behaviors["transform_tolerance"] == 0.25
+    escape = behaviors["escape_obstacle"]
+    assert escape["max_grace_dist"] == 0.20
+    assert escape["max_arc_dist"] == 0.40
+    assert escape["arc_angular_speed"] == 0.30
 
 
 def test_foxglove_bridge_params_and_layout() -> None:
