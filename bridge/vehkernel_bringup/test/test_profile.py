@@ -243,8 +243,16 @@ interface = { kind = "usb", serial = "ABC123" }
     assert vox["observation_sources"] == "front_cam"
     assert vox["front_cam"]["topic"] == "/front_cam/points"
     assert vox["front_cam"]["data_type"] == "PointCloud2"
+    assert vox["front_cam"]["obstacle_min_range"] == pytest.approx(0.40)
+    assert vox["front_cam"]["raytrace_min_range"] == pytest.approx(0.40)
     assert vox["front_cam"]["qos_profile"] == "sensor_data"
     assert vox["front_cam"]["reliability"] == "best_effort"
+
+    global_cm = overlay["global_costmap"]["global_costmap"]["ros__parameters"]
+    assert global_cm["voxel_layer"] == {"enabled": False}
+    assert "global_frame" not in local_cm
+    assert "local_frame" not in overlay["behavior_server"]["ros__parameters"]
+    assert "collision_monitor" not in overlay
 
 
 @pytest.mark.parametrize(
@@ -457,5 +465,41 @@ def test_rpp_overlay_configures_limits_and_disables_local_inflation_for_polygon(
     circ_local = circ_overlay["local_costmap"]["local_costmap"]["ros__parameters"]
     assert circ_local["robot_radius"] == pytest.approx(0.22)
     assert "inflation_layer" not in circ_local
+
+
+def test_rtabmap_overlay_switches_local_frames_to_icp_odom(tmp_path: Path) -> None:
+    s_dir, l_dir = _seed_descriptors(tmp_path)
+    _write(
+        l_dir / "rtabmap.toml",
+        """
+[localization]
+backend = "rtabmap"
+modes = ["mapping", "localization"]
+default_mode = "mapping"
+requires_map = ["localization"]
+required_sensors = [{ class = "lidar_2d", role = "slam", min = 1, max = 1 }]
+package = "rtabmap_slam"
+python_launch = "rtabmap"
+""",
+    )
+    p_file = _write(
+        tmp_path / "rtabmap_bot.toml",
+        _base_profile_text(
+            loc='backend = "rtabmap"\nmode = "mapping"\nmap = ""',
+            extra="""
+[[sensor]]
+name = "front_lidar"
+model = "lslidar-n10p"
+roles = ["slam", "obstacle"]
+pose = { xyz = [0.15, 0.0, 0.12], rpy_deg = [0.0, 0.0, 0.0] }
+interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 230400 }
+""",
+        ),
+    )
+    overlay = generate_nav2_overlay(load_profile(p_file, sensors_dir=s_dir, localization_dir=l_dir))
+    assert overlay["local_costmap"]["local_costmap"]["ros__parameters"]["global_frame"] == "icp_odom"
+    assert overlay["behavior_server"]["ros__parameters"]["local_frame"] == "icp_odom"
+    assert overlay["collision_monitor"]["ros__parameters"]["odom_frame_id"] == "icp_odom"
+    assert overlay["global_costmap"]["global_costmap"]["ros__parameters"]["voxel_layer"] == {"enabled": False}
 
 

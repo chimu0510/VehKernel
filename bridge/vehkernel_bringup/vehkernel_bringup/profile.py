@@ -886,7 +886,9 @@ def _build_observation_layers(
                 "marking": True,
                 "min_obstacle_height": voxel_min_z,
                 "max_obstacle_height": voxel_max_z,
+                "obstacle_min_range": 0.40,
                 "obstacle_max_range": 2.0,
+                "raytrace_min_range": 0.40,
                 "raytrace_max_range": 3.5,
                 "qos_profile": "sensor_data",
                 "reliability": "best_effort",
@@ -939,16 +941,21 @@ def generate_nav2_overlay(
         global_footprint_params = {"robot_radius": profile.footprint.radius}
 
     obstacle_layer, voxel_layer = _build_observation_layers(profile.sensors, profile.footprint.base_height)
-    local_costmap_params = {
+    local_costmap_params: dict[str, Any] = {
         **local_footprint_params,
         "obstacle_layer": obstacle_layer,
         "voxel_layer": voxel_layer,
     }
-    global_costmap_params = {
+    # Static 3D obstacles live in static_layer (/map); disabling voxel_layer on
+    # global_costmap prevents Astra S NaN-ray ghosts from corrupting the global plan.
+    global_costmap_params: dict[str, Any] = {
         **global_footprint_params,
         "obstacle_layer": copy.deepcopy(obstacle_layer),
-        "voxel_layer": copy.deepcopy(voxel_layer),
+        "voxel_layer": {"enabled": False},
     }
+    is_rtabmap = profile.localization.backend == "rtabmap"
+    if is_rtabmap:
+        local_costmap_params["global_frame"] = "icp_odom"
 
     lim = profile.limits
     overlay: dict[str, Any] = {
@@ -965,6 +972,7 @@ def generate_nav2_overlay(
         "behavior_server": {
             "ros__parameters": {
                 "enable_stamped_cmd_vel": True,
+                **({"local_frame": "icp_odom"} if is_rtabmap else {}),
             }
         },
         "velocity_smoother": {
@@ -988,6 +996,12 @@ def generate_nav2_overlay(
             }
         },
     }
+    if is_rtabmap:
+        overlay["collision_monitor"] = {
+            "ros__parameters": {
+                "odom_frame_id": "icp_odom",
+            }
+        }
 
     if user_overrides:
         overlay = _deep_merge(overlay, user_overrides)

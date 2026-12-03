@@ -126,9 +126,16 @@ def test_wheeltec_4wd_diff_profile_urdf_and_nav2_overlay() -> None:
     assert cam.resolved_params["camera_name"] == "front_camera"
     assert cam.resolved_params["camera_link_frame_id"] == "front_camera_link"
     assert cam.resolved_params["enable_point_cloud"] is True
-    assert cam.resolved_params["enable_color"] is False
+    assert cam.resolved_params["enable_color"] is True
     assert cam.resolved_params["enable_depth"] is True
     assert cam.resolved_params["enable_ir"] is False
+    assert cam.resolved_params["depth_registration"] is True
+    assert cam.resolved_params["color_depth_synchronization"] is True
+    assert cam.resolved_params["color_width"] == 320
+    assert cam.resolved_params["color_height"] == 240
+    assert cam.resolved_params["color_fps"] == 30
+    assert cam.resolved_params["color_qos"] == "sensor_data"
+    assert cam.resolved_params["color_camera_info_qos"] == "sensor_data"
     assert cam.resolved_params["publish_tf"] is True
     assert cam.resolved_remappings == {"/front_camera/depth/points": "/front_camera/points"}
 
@@ -157,12 +164,17 @@ def test_wheeltec_4wd_diff_profile_urdf_and_nav2_overlay() -> None:
         assert obs["front_lidar"]["reliability"] == "best_effort"
 
         vox = cm["voxel_layer"]
-        assert vox["enabled"] is True
-        assert vox["observation_sources"] == "front_camera"
-        assert vox["front_camera"]["topic"] == "/front_camera/points"
-        assert vox["front_camera"]["data_type"] == "PointCloud2"
-        assert vox["front_camera"]["qos_profile"] == "sensor_data"
-        assert vox["front_camera"]["reliability"] == "best_effort"
+        if costmap_key == "local_costmap":
+            assert vox["enabled"] is True
+            assert vox["observation_sources"] == "front_camera"
+            assert vox["front_camera"]["topic"] == "/front_camera/points"
+            assert vox["front_camera"]["data_type"] == "PointCloud2"
+            assert vox["front_camera"]["obstacle_min_range"] == 0.40
+            assert vox["front_camera"]["raytrace_min_range"] == 0.40
+            assert vox["front_camera"]["qos_profile"] == "sensor_data"
+            assert vox["front_camera"]["reliability"] == "best_effort"
+        else:
+            assert vox == {"enabled": False}
 
 
 def test_vehkernel_repos_is_valid_and_commit_pinned() -> None:
@@ -200,7 +212,7 @@ def test_nav2_overlay_does_not_share_costmap_objects() -> None:
     assert local_cm["obstacle_layer"] is not global_cm["obstacle_layer"]
     assert local_cm["voxel_layer"] is not global_cm["voxel_layer"]
     assert local_cm["obstacle_layer"]["front_lidar"] is not global_cm["obstacle_layer"]["front_lidar"]
-    assert local_cm["voxel_layer"]["front_camera"] is not global_cm["voxel_layer"]["front_camera"]
+    assert global_cm["voxel_layer"] == {"enabled": False}
 
 
 def test_merged_nav2_params_and_write_temp_yaml_emit_no_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -224,7 +236,10 @@ def test_merged_nav2_params_and_write_temp_yaml_emit_no_aliases(monkeypatch: pyt
     for costmap_key in ("local_costmap", "global_costmap"):
         cm = loaded[costmap_key][costmap_key]["ros__parameters"]
         assert cm["obstacle_layer"]["front_lidar"]["topic"] == "/front_lidar/scan"
-        assert cm["voxel_layer"]["front_camera"]["topic"] == "/front_camera/points"
+        if costmap_key == "local_costmap":
+            assert cm["voxel_layer"]["front_camera"]["topic"] == "/front_camera/points"
+        else:
+            assert cm["voxel_layer"]["enabled"] is False
 
     shared_dict = {"topic": "/scan", "data_type": "LaserScan"}
     shared_list = [0.1, 0.2]
@@ -320,18 +335,17 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert rt["frame_id"] == "base_link"
     assert rt["subscribe_depth"] is False
     assert rt["subscribe_rgb"] is False
+    assert rt["subscribe_rgbd"] is True
     assert rt["subscribe_scan"] is True
     assert rt["subscribe_scan_cloud"] is False
+    assert rt["Grid/Sensor"] == "2"
+    assert rt["Reg/Strategy"] == "2"
+    assert rt["Kp/MaxFeatures"] == "400"
 
-    xyz = data["point_cloud_xyz"]["ros__parameters"]
-    assert xyz["min_depth"] == 0.45
-    assert xyz["max_depth"] == 2.0
-
-    agg = data["point_cloud_aggregator"]["ros__parameters"]
-    assert agg["count"] == 2
-    assert agg["fixed_frame_id"] == "odom"
-    assert agg["frame_id"] == "base_link"
-    assert agg["approx_sync_max_interval"] == 0.05
+    assert "point_cloud_xyz" not in data
+    assert "point_cloud_aggregator" not in data
+    assert "depth_range_filter" in data
+    assert "rgbd_sync" in data
 
     tf_bc = data["icp_odom_tf_broadcaster"]["ros__parameters"]
     assert tf_bc["use_sim_time"] is False
@@ -341,6 +355,7 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert tf_bc["publish_rate_hz"] == 20.0
     assert tf_bc["tf_tolerance"] == 0.05
     assert tf_bc["wait_for_transform"] == 0.05
+    assert tf_bc["max_lookup_skew_sec"] == 0.025
 
 
 def test_rtabmap_launch_override_with_wheeltec_profile(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -375,46 +390,17 @@ def test_rtabmap_launch_override_with_wheeltec_profile(monkeypatch: pytest.Monke
         )
 
 
-def test_scan_to_cloud_pure_python_projection() -> None:
-    import math
-    import struct
-
-    pytest.importorskip("rclpy")
-    sensor_msgs = pytest.importorskip("sensor_msgs.msg")
-    from vehkernel_bringup.scan_to_cloud import laser_scan_to_point_cloud2
-
-    scan = sensor_msgs.LaserScan()
-    scan.header.frame_id = "front_lidar_link"
-    scan.angle_min = 0.0
-    scan.angle_increment = math.pi / 2
-    scan.range_min = 0.1
-    scan.range_max = 10.0
-    scan.ranges = [1.0, float("inf"), 2.0, 0.05]
-
-    cloud = laser_scan_to_point_cloud2(scan)
-    assert cloud.header.frame_id == "front_lidar_link"
-    assert cloud.width == 2
-    assert cloud.height == 1
-    assert cloud.point_step == 16
-    assert cloud.row_step == 32
-    assert len(cloud.data) == cloud.row_step * cloud.height
-    x0, y0, z0 = struct.unpack_from("<fff", cloud.data, 0)
-    x1, y1, z1 = struct.unpack_from("<fff", cloud.data, 16)
-    assert math.isclose(x0, 1.0, abs_tol=1e-6)
-    assert math.isclose(y0, 0.0, abs_tol=1e-6)
-    assert z0 == 0.0
-    assert math.isclose(x1, -2.0, abs_tol=1e-6)
-    assert math.isclose(y1, 0.0, abs_tol=1e-5)
-    assert z1 == 0.0
-
-
-def test_rtabmap_launch_includes_icp_odometry_3dof_and_6dof(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rtabmap_launch_3dof_rgbd_and_lidar_only(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     import importlib.util
 
     yaml = pytest.importorskip("yaml")
     pytest.importorskip("launch")
     pytest.importorskip("launch_ros")
     pytest.importorskip("ament_index_python")
+    from launch.actions import DeclareLaunchArgument
     from vehkernel_bringup import launch_helpers
 
     monkeypatch.setattr(launch_helpers, "package_share_dir", lambda: _PKG_ROOT)
@@ -425,6 +411,15 @@ def test_rtabmap_launch_includes_icp_odometry_3dof_and_6dof(monkeypatch: pytest.
     assert spec is not None and spec.loader is not None
     launch_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launch_mod)
+    monkeypatch.setattr(launch_mod, "package_share_dir", lambda: _PKG_ROOT)
+
+    loc_ld = launch_mod.generate_launch_description()
+    loc_declared = {
+        entity.name: entity.default_value[0].text
+        for entity in loc_ld.entities
+        if isinstance(entity, DeclareLaunchArgument)
+    }
+    assert "rtabmap_6dof" not in loc_declared
 
     class _MockContext:
         def __init__(self, args: dict[str, str]) -> None:
@@ -433,14 +428,16 @@ def test_rtabmap_launch_includes_icp_odometry_3dof_and_6dof(monkeypatch: pytest.
         def perform_substitution(self, sub: Any) -> str:
             return sub.perform(self)
 
-    for is_6dof, sim_time, elev_mon in ((False, False, False), (True, True, True)):
+    def _remaps(node: Any) -> dict[str, str]:
+        return {src[0].text: dst[0].text for src, dst in node._Node__remappings}
+
+    for sim_time, elev_mon in ((False, False), (True, True)):
         ctx = _MockContext({
             "vehicle": "wheeltec-4wd-diff",
             "localization": "rtabmap",
             "mode": "mapping",
             "map": "",
             "use_sim_time": "true" if sim_time else "false",
-            "rtabmap_6dof": "true" if is_6dof else "false",
             "elevator_monitor": "true" if elev_mon else "false",
             "elevator_monitor_dry_run": "true",
             "params_file": "",
@@ -448,24 +445,32 @@ def test_rtabmap_launch_includes_icp_odometry_3dof_and_6dof(monkeypatch: pytest.
         actions = launch_mod._launch_setup(ctx)
         names = [a._Node__node_name for a in actions]
         by_name = {a._Node__node_name: a for a in actions}
-        expected_nodes = {"icp_odometry", "icp_odom_tf_broadcaster", "rtabmap"}
-        if is_6dof:
-            expected_nodes |= {"scan_to_cloud", "point_cloud_xyz", "point_cloud_aggregator"}
+        expected_nodes = {
+            "depth_range_filter",
+            "rgbd_sync",
+            "icp_odometry",
+            "icp_odom_tf_broadcaster",
+            "rtabmap",
+        }
         if elev_mon:
             expected_nodes.add("elevator_monitor")
         assert set(by_name) == expected_nodes
         assert names.index("icp_odom_tf_broadcaster") == names.index("icp_odometry") + 1
-        def _remaps(node: Any) -> dict[str, str]:
-            return {src[0].text: dst[0].text for src, dst in node._Node__remappings}
 
-        icp_node = by_name["icp_odometry"]
-        icp_remaps = _remaps(icp_node)
+        drf_remaps = _remaps(by_name["depth_range_filter"])
+        assert drf_remaps["depth/image_raw"] == "/front_camera/depth/image_raw"
+        assert drf_remaps["depth/image_filtered"] == "/rtabmap/depth_filtered"
+
+        sync_remaps = _remaps(by_name["rgbd_sync"])
+        assert sync_remaps["rgb/image"] == "/front_camera/color/image_raw"
+        assert sync_remaps["depth/image"] == "/rtabmap/depth_filtered"
+        assert sync_remaps["rgb/camera_info"] == "/front_camera/color/camera_info"
+        assert sync_remaps["rgbd_image"] == "/rtabmap/rgbd_image"
+
+        icp_remaps = _remaps(by_name["icp_odometry"])
         assert icp_remaps["odom"] == "/rtabmap/icp_odom"
         assert icp_remaps["imu"] == "/imu/data"
-        if is_6dof:
-            assert icp_remaps["scan_cloud"] == "/rtabmap/scan_cloud"
-        else:
-            assert icp_remaps["scan"] == "/front_lidar/scan"
+        assert icp_remaps["scan"] == "/front_lidar/scan"
 
         tf_bc_node = by_name["icp_odom_tf_broadcaster"]
         assert tf_bc_node._Node__package == "vehkernel_bringup"
@@ -475,10 +480,8 @@ def test_rtabmap_launch_includes_icp_odometry_3dof_and_6dof(monkeypatch: pytest.
         rt_node = by_name["rtabmap"]
         rt_remaps = _remaps(rt_node)
         assert rt_remaps["odom"] == "/rtabmap/icp_odom"
-        if is_6dof:
-            assert rt_remaps["scan_cloud"] == "/rtabmap/scan_cloud"
-        else:
-            assert rt_remaps["scan"] == "/front_lidar/scan"
+        assert rt_remaps["scan"] == "/front_lidar/scan"
+        assert rt_remaps["rgbd_image"] == "/rtabmap/rgbd_image"
 
         param_entry = rt_node._Node__parameters[0].param_file
         params_file = Path(param_entry[0].text if isinstance(param_entry, list) else param_entry)
@@ -487,20 +490,92 @@ def test_rtabmap_launch_includes_icp_odometry_3dof_and_6dof(monkeypatch: pytest.
         finally:
             params_file.unlink(missing_ok=True)
         assert merged["icp_odometry"]["ros__parameters"]["publish_tf"] is False
-        assert merged["icp_odometry"]["ros__parameters"]["Reg/Force3DoF"] == ("false" if is_6dof else "true")
-        assert merged["icp_odometry"]["ros__parameters"]["Icp/PointToPlane"] == ("false" if is_6dof else "true")
-        assert merged["icp_odometry"]["ros__parameters"]["deskewing"] is (not is_6dof)
+        assert merged["icp_odometry"]["ros__parameters"]["Reg/Force3DoF"] == "true"
+        assert merged["icp_odometry"]["ros__parameters"]["Icp/PointToPlane"] == "true"
+        assert merged["icp_odometry"]["ros__parameters"]["deskewing"] is True
+        assert merged["icp_odometry"]["ros__parameters"]["use_sim_time"] is sim_time
+        assert merged["depth_range_filter"]["ros__parameters"]["use_sim_time"] is sim_time
+        assert merged["rgbd_sync"]["ros__parameters"]["use_sim_time"] is sim_time
         tf_bc_params = merged["icp_odom_tf_broadcaster"]["ros__parameters"]
         assert tf_bc_params["publish_rate_hz"] == 20.0
         assert tf_bc_params["tf_tolerance"] == 0.05
         assert tf_bc_params["use_sim_time"] is sim_time
-        assert merged["rtabmap"]["ros__parameters"]["Optimizer/GravitySigma"] == ("0.3" if is_6dof else "0")
-        assert merged["rtabmap"]["ros__parameters"]["Icp/PointToPlane"] == ("false" if is_6dof else "true")
-        assert merged["rtabmap"]["ros__parameters"]["RGBD/NeighborLinkRefining"] == ("false" if is_6dof else "true")
-        assert merged["rtabmap"]["ros__parameters"]["subscribe_scan"] is (not is_6dof)
-        assert merged["rtabmap"]["ros__parameters"]["subscribe_scan_cloud"] is is_6dof
-        assert merged["rtabmap"]["ros__parameters"]["odom_frame_id"] == ""
-        assert merged["rtabmap"]["ros__parameters"]["subscribe_odom"] is True
+        rt_params = merged["rtabmap"]["ros__parameters"]
+        assert rt_params["Optimizer/GravitySigma"] == "0"
+        assert rt_params["Reg/Force3DoF"] == "true"
+        assert rt_params["RGBD/ForceOdom3DoF"] == "true"
+        assert rt_params["Icp/PointToPlane"] == "true"
+        assert rt_params["RGBD/NeighborLinkRefining"] == "true"
+        assert rt_params["subscribe_scan"] is True
+        assert rt_params["subscribe_rgbd"] is True
+        assert rt_params["subscribe_scan_cloud"] is False
+        assert rt_params["Grid/Sensor"] == "2"
+        assert rt_params["Reg/Strategy"] == "2"
+        assert rt_params["Kp/MaxFeatures"] == "400"
+        assert rt_params["odom_frame_id"] == ""
+        assert rt_params["subscribe_odom"] is True
+
+    # LiDAR-only fallback (no depth_camera in profile)
+    lidar_only_profile = tmp_path / "lidar_only.toml"
+    lidar_only_profile.write_text(
+        """
+name = "lidar-only"
+
+[footprint]
+radius = 0.2
+base_height = 0.05
+
+[limits]
+max_vel_x = 0.5
+min_vel_x = -0.2
+max_vel_theta = 1.5
+acc_lim_x = 1.0
+decel_lim_x = -1.0
+acc_lim_theta = 2.0
+decel_lim_theta = -2.0
+
+[localization]
+backend = "rtabmap"
+mode = "mapping"
+map = ""
+
+[[sensor]]
+name = "front_lidar"
+model = "lslidar-n10p"
+roles = ["slam", "obstacle"]
+pose = { xyz = [0.1, 0.0, 0.1], rpy_deg = [0.0, 0.0, 0.0] }
+interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800 }
+""",
+        encoding="utf-8",
+    )
+    ctx_lidar = _MockContext({
+        "vehicle": str(lidar_only_profile),
+        "localization": "rtabmap",
+        "mode": "mapping",
+        "map": "",
+        "use_sim_time": "false",
+        "elevator_monitor": "false",
+        "elevator_monitor_dry_run": "true",
+        "params_file": "",
+    })
+    actions_lidar = launch_mod._launch_setup(ctx_lidar)
+    by_name_lidar = {a._Node__node_name: a for a in actions_lidar}
+    assert set(by_name_lidar) == {"icp_odometry", "icp_odom_tf_broadcaster", "rtabmap"}
+    rt_lidar_remaps = _remaps(by_name_lidar["rtabmap"])
+    assert set(rt_lidar_remaps) == {"imu", "odom", "scan"}
+    param_entry = by_name_lidar["rtabmap"]._Node__parameters[0].param_file
+    params_file = Path(param_entry[0].text if isinstance(param_entry, list) else param_entry)
+    try:
+        merged_lidar = yaml.safe_load(params_file.read_text(encoding="utf-8"))
+    finally:
+        params_file.unlink(missing_ok=True)
+    rt_lidar = merged_lidar["rtabmap"]["ros__parameters"]
+    assert rt_lidar["subscribe_scan"] is True
+    assert rt_lidar["subscribe_rgbd"] is False
+    assert rt_lidar["subscribe_scan_cloud"] is False
+    assert rt_lidar["Grid/Sensor"] == "0"
+    assert rt_lidar["Reg/Strategy"] == "1"
+    assert rt_lidar["Kp/MaxFeatures"] == "-1"
 
 
 def test_nav2_base_transform_tolerances() -> None:
@@ -630,6 +705,8 @@ def test_foxglove_launch_and_navigation_args(monkeypatch: pytest.MonkeyPatch) ->
     assert declared["foxglove_port"] == "8765"
     assert declared["elevator_monitor"] == "false"
     assert declared["elevator_monitor_dry_run"] == "true"
+    assert declared["localization_params_file"] == ""
+    assert "rtabmap_6dof" not in declared
 
 
 def test_slam_toolbox_launch_selects_localization_launch_for_localization_mode(
@@ -646,6 +723,8 @@ def test_slam_toolbox_launch_selects_localization_launch_for_localization_mode(
 
     fake_map = tmp_path / "map.yaml"
     fake_map.write_text("image: map.pgm\nresolution: 0.05\n", encoding="utf-8")
+    (tmp_path / "map.posegraph").write_text("", encoding="utf-8")
+    (tmp_path / "map.data").write_text("", encoding="utf-8")
     fake_slam_share = tmp_path / "slam_toolbox"
     (fake_slam_share / "launch").mkdir(parents=True)
     for name in ("online_async_launch.py", "localization_launch.py"):
@@ -679,7 +758,6 @@ def test_slam_toolbox_launch_selects_localization_launch_for_localization_mode(
             "mode": mode,
             "map": str(fake_map) if mode == "localization" else "",
             "use_sim_time": "false",
-            "rtabmap_6dof": "false",
             "elevator_monitor": "false",
             "elevator_monitor_dry_run": "true",
             "params_file": "",
@@ -708,7 +786,139 @@ def test_slam_toolbox_launch_selects_localization_launch_for_localization_mode(
             assert slam_params["scan_buffer_size"] == 3
             assert slam_params["loop_match_minimum_chain_size"] == 3
         else:
-            assert slam_params["scan_buffer_size"] == 10
+            assert slam_params["scan_buffer_size"] == 15
             assert slam_params["loop_match_minimum_chain_size"] == 10
+
+
+def test_localization_launch_fail_fast_and_params_file_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import importlib.util
+
+    yaml = pytest.importorskip("yaml")
+    pytest.importorskip("launch")
+    pytest.importorskip("launch_ros")
+    pytest.importorskip("ament_index_python")
+    from vehkernel_bringup import launch_helpers
+
+    monkeypatch.setattr(launch_helpers, "package_share_dir", lambda: _PKG_ROOT)
+    spec = importlib.util.spec_from_file_location(
+        "localization_launch_ff_mod",
+        _PKG_ROOT / "launch" / "localization.launch.py",
+    )
+    assert spec is not None and spec.loader is not None
+    launch_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(launch_mod)
+    monkeypatch.setattr(launch_mod, "package_share_dir", lambda: _PKG_ROOT)
+
+    fake_slam_share = tmp_path / "slam_toolbox"
+    (fake_slam_share / "launch").mkdir(parents=True)
+    for name in ("online_async_launch.py", "localization_launch.py"):
+        (fake_slam_share / "launch" / name).write_text("", encoding="utf-8")
+    monkeypatch.setattr(launch_mod, "get_package_share_directory", lambda _pkg: str(fake_slam_share))
+
+    class _MockContext:
+        def __init__(self, args: dict[str, str]) -> None:
+            self.launch_configurations = args
+
+        def perform_substitution(self, sub: Any) -> str:
+            return sub.perform(self)
+
+    # 1. Fail-fast: missing AMCL map.yaml
+    with pytest.raises(FileNotFoundError):
+        launch_mod._launch_setup(_MockContext({
+            "vehicle": "wheeltec-4wd-diff",
+            "localization": "amcl",
+            "mode": "localization",
+            "map": str(tmp_path / "missing_amcl.yaml"),
+            "use_sim_time": "false",
+            "elevator_monitor": "false",
+            "elevator_monitor_dry_run": "true",
+            "params_file": "",
+        }))
+
+    # 2. Fail-fast: missing slam_toolbox .posegraph / .data
+    slam_yaml = tmp_path / "missing_slam.yaml"
+    slam_yaml.write_text("image: m.pgm\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError):
+        launch_mod._launch_setup(_MockContext({
+            "vehicle": "wheeltec-4wd-diff",
+            "localization": "slam_toolbox",
+            "mode": "localization",
+            "map": str(slam_yaml),
+            "use_sim_time": "false",
+            "elevator_monitor": "false",
+            "elevator_monitor_dry_run": "true",
+            "params_file": "",
+        }))
+
+    # 3. Fail-fast: missing rtabmap .db (must NOT create parent dir)
+    missing_db_dir = tmp_path / "uncreated_rtabmap_dir"
+    with pytest.raises(FileNotFoundError):
+        launch_mod._launch_setup(_MockContext({
+            "vehicle": "wheeltec-4wd-diff",
+            "localization": "rtabmap",
+            "mode": "localization",
+            "map": str(missing_db_dir / "rtabmap.db"),
+            "use_sim_time": "false",
+            "elevator_monitor": "false",
+            "elevator_monitor_dry_run": "true",
+            "params_file": "",
+        }))
+    assert not missing_db_dir.exists()
+
+    # 4. params_file override on AMCL
+    amcl_map = tmp_path / "amcl_map.yaml"
+    amcl_map.write_text("image: map.pgm\nresolution: 0.05\n", encoding="utf-8")
+    amcl_override = tmp_path / "amcl_override.yaml"
+    amcl_override.write_text("amcl:\n  ros__parameters:\n    max_particles: 999\n", encoding="utf-8")
+    amcl_nodes = launch_mod._launch_setup(_MockContext({
+        "vehicle": "wheeltec-4wd-diff",
+        "localization": "amcl",
+        "mode": "localization",
+        "map": str(amcl_map),
+        "use_sim_time": "false",
+        "elevator_monitor": "false",
+        "elevator_monitor_dry_run": "true",
+        "params_file": str(amcl_override),
+    }))
+    amcl_node = next(n for n in amcl_nodes if n._Node__node_name == "amcl")
+    amcl_param_entry = amcl_node._Node__parameters[0].param_file
+    amcl_params_path = Path(amcl_param_entry[0].text if isinstance(amcl_param_entry, list) else amcl_param_entry)
+    try:
+        amcl_merged = yaml.safe_load(amcl_params_path.read_text(encoding="utf-8"))
+    finally:
+        amcl_params_path.unlink(missing_ok=True)
+    assert amcl_merged["amcl"]["ros__parameters"]["max_particles"] == 999
+    assert amcl_merged["amcl"]["ros__parameters"]["alpha1"] == 0.15
+
+    # 5. params_file override on slam_toolbox
+    slam_override = tmp_path / "slam_override.yaml"
+    slam_override.write_text(
+        "slam_toolbox:\n  ros__parameters:\n    loop_search_maximum_distance: 8.5\n",
+        encoding="utf-8",
+    )
+    slam_actions = launch_mod._launch_setup(_MockContext({
+        "vehicle": "wheeltec-4wd-diff",
+        "localization": "slam_toolbox",
+        "mode": "mapping",
+        "map": "",
+        "use_sim_time": "false",
+        "elevator_monitor": "false",
+        "elevator_monitor_dry_run": "true",
+        "params_file": str(slam_override),
+    }))
+    arg_map = {
+        (k if isinstance(k, str) else k[0].text): (v if isinstance(v, str) else v[0].text)
+        for k, v in slam_actions[0].launch_arguments
+    }
+    slam_params_path = Path(arg_map["slam_params_file"])
+    try:
+        slam_merged = yaml.safe_load(slam_params_path.read_text(encoding="utf-8"))
+    finally:
+        slam_params_path.unlink(missing_ok=True)
+    assert slam_merged["slam_toolbox"]["ros__parameters"]["loop_search_maximum_distance"] == 8.5
+    assert slam_merged["slam_toolbox"]["ros__parameters"]["ceres_loss_function"] == "HuberLoss"
 
 

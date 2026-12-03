@@ -125,6 +125,19 @@ class NoAliasDumper(yaml.SafeDumper):
         return True
 
 
+def merge_params_file_override(base: dict[str, Any], params_file: str) -> dict[str, Any]:
+    """Deep-merge an optional user YAML parameter file onto ``base``."""
+    stripped = params_file.strip()
+    if not stripped:
+        return base
+    user_path = Path(stripped).expanduser().resolve()
+    with user_path.open("r", encoding="utf-8") as fh:
+        user_cfg = yaml.safe_load(fh)
+    if isinstance(user_cfg, dict):
+        return _deep_merge(base, user_cfg)
+    return base
+
+
 def write_temp_yaml(data: dict[str, Any], *, prefix: str = "vehkernel_") -> str:
     """Write a parameter dict to a temporary YAML file and return its path."""
     with tempfile.NamedTemporaryFile(
@@ -182,6 +195,7 @@ __all__ = [
     "ProfileError",
     "build_merged_nav2_params_file",
     "load_vehicle_profile",
+    "merge_params_file_override",
     "package_share_dir",
     "parse_bool_arg",
     "resolve_map_yaml",

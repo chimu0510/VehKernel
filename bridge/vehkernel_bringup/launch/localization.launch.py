@@ -15,6 +15,7 @@ from launch_ros.actions import Node
 
 from vehkernel_bringup.launch_helpers import (
     load_vehicle_profile,
+    merge_params_file_override,
     package_share_dir,
     parse_bool_arg,
     resolve_map_yaml,
@@ -63,7 +64,6 @@ def _launch_setup(context, *_args, **_kwargs):
     map_override = LaunchConfiguration("map").perform(context)
     use_sim_time_str = LaunchConfiguration("use_sim_time").perform(context)
     use_sim_time = parse_bool_arg(use_sim_time_str)
-    rtabmap_6dof = parse_bool_arg(LaunchConfiguration("rtabmap_6dof").perform(context))
     elevator_monitor = parse_bool_arg(LaunchConfiguration("elevator_monitor").perform(context))
     elevator_monitor_dry_run = parse_bool_arg(LaunchConfiguration("elevator_monitor_dry_run").perform(context))
     params_file_override = LaunchConfiguration("params_file").perform(context).strip()
@@ -114,6 +114,8 @@ def _launch_setup(context, *_args, **_kwargs):
 
     if loc.backend == "amcl":
         map_yaml = resolve_map_yaml(loc.map)
+        if not map_yaml.is_file():
+            raise FileNotFoundError(f"AMCL map file not found: {map_yaml}")
         scan_topic = _find_sensor_topic(profile, "lidar_2d", "localization", "scan")
         params_name = loc.descriptor.params_file or "amcl.yaml"
         params_path = share_dir / "localization" / params_name
@@ -123,6 +125,7 @@ def _launch_setup(context, *_args, **_kwargs):
             "amcl": {"ros__parameters": {"use_sim_time": use_sim_time, "scan_topic": scan_topic}},
             "map_server": {"ros__parameters": {"use_sim_time": use_sim_time}},
         })
+        amcl_cfg = merge_params_file_override(amcl_cfg, params_file_override)
         merged_amcl = write_temp_yaml(amcl_cfg, prefix="vehkernel_amcl_")
         return [
             Node(
@@ -165,11 +168,19 @@ def _launch_setup(context, *_args, **_kwargs):
         }
         if loc.mode == "localization":
             map_yaml = resolve_map_yaml(loc.map)
-            overrides["map_file_name"] = str(map_yaml.with_suffix(""))
+            map_prefix = map_yaml.with_suffix("")
+            posegraph_path = map_prefix.with_suffix(".posegraph")
+            data_path = map_prefix.with_suffix(".data")
+            if not posegraph_path.is_file() or not data_path.is_file():
+                raise FileNotFoundError(
+                    f"slam_toolbox localization map files not found: {posegraph_path} / {data_path}"
+                )
+            overrides["map_file_name"] = str(map_prefix)
             overrides["map_start_at_dock"] = True
             overrides["scan_buffer_size"] = 3
             overrides["loop_match_minimum_chain_size"] = 3
         slam_cfg = _deep_merge(slam_cfg, {"slam_toolbox": {"ros__parameters": overrides}})
+        slam_cfg = merge_params_file_override(slam_cfg, params_file_override)
         merged_slam = write_temp_yaml(slam_cfg, prefix="vehkernel_slam_")
 
         slam_pkg_share = Path(get_package_share_directory(loc.descriptor.package or "slam_toolbox"))
@@ -191,9 +202,10 @@ def _launch_setup(context, *_args, **_kwargs):
         scan_topic = _find_sensor_topic(profile, "lidar_2d", "slam", "scan")
         cam_name = _find_optional_sensor_name(profile, "depth_camera", ("slam", "obstacle"))
         has_depth_cam = cam_name is not None
-        use_3d_cloud = rtabmap_6dof and has_depth_cam
 
         db_path = _resolve_rtabmap_db(loc.map, loc.mode)
+        if loc.mode == "localization" and not db_path.is_file():
+            raise FileNotFoundError(f"RTAB-Map database not found: {db_path}")
         db_path.parent.mkdir(parents=True, exist_ok=True)
         rtabmap_args = ["--delete_db_on_start"] if (loc.mode == "mapping" and not loc.map.strip()) else []
 
@@ -208,87 +220,69 @@ def _launch_setup(context, *_args, **_kwargs):
             "database_path": str(db_path),
             "Mem/IncrementalMemory": "false" if loc.mode == "localization" else "true",
             "Mem/InitWMWithAllNodes": "true" if loc.mode == "localization" else "false",
-            "Optimizer/GravitySigma": "0.3" if rtabmap_6dof else "0",
-            "Reg/Force3DoF": "false" if rtabmap_6dof else "true",
-            "RGBD/ForceOdom3DoF": "false" if rtabmap_6dof else "true",
-            "RGBD/NeighborLinkRefining": "false" if use_3d_cloud else "true",
-            "Icp/PointToPlane": "false" if use_3d_cloud else "true",
+            "Optimizer/GravitySigma": "0",
+            "Reg/Force3DoF": "true",
+            "RGBD/ForceOdom3DoF": "true",
+            "RGBD/NeighborLinkRefining": "true",
+            "Icp/PointToPlane": "true",
             "Grid/MaxGroundHeight": f"{floor_z + 0.08:.3f}",
             "Grid/MinGroundHeight": f"{floor_z - 0.10:.3f}",
-            "subscribe_scan": not use_3d_cloud,
-            "subscribe_scan_cloud": use_3d_cloud,
+            "subscribe_scan": True,
+            "subscribe_rgbd": has_depth_cam,
+            "subscribe_scan_cloud": False,
+            "Grid/Sensor": "2" if has_depth_cam else "0",
+            "Reg/Strategy": "2" if has_depth_cam else "1",
+            "Kp/MaxFeatures": "400" if has_depth_cam else "-1",
         }
         icp_odom_overrides: dict = {
             "use_sim_time": use_sim_time,
-            "deskewing": not use_3d_cloud,
-            "Reg/Force3DoF": "false" if rtabmap_6dof else "true",
-            "Icp/PointToPlane": "false" if use_3d_cloud else "true",
+            "deskewing": True,
+            "Reg/Force3DoF": "true",
+            "Icp/PointToPlane": "true",
         }
         rtabmap_cfg = _deep_merge(
             rtabmap_cfg,
             {
                 "icp_odometry": {"ros__parameters": icp_odom_overrides},
                 "icp_odom_tf_broadcaster": {"ros__parameters": {"use_sim_time": use_sim_time}},
+                "depth_range_filter": {"ros__parameters": {"use_sim_time": use_sim_time}},
+                "rgbd_sync": {"ros__parameters": {"use_sim_time": use_sim_time}},
                 "rtabmap": {"ros__parameters": rtabmap_overrides},
-                "point_cloud_xyz": {"ros__parameters": {"use_sim_time": use_sim_time}},
-                "point_cloud_aggregator": {"ros__parameters": {"use_sim_time": use_sim_time}},
             },
         )
-        if params_file_override:
-            user_path = Path(params_file_override).expanduser().resolve()
-            with user_path.open("r", encoding="utf-8") as fh:
-                user_cfg = yaml.safe_load(fh)
-                if isinstance(user_cfg, dict):
-                    rtabmap_cfg = _deep_merge(rtabmap_cfg, user_cfg)
+        rtabmap_cfg = merge_params_file_override(rtabmap_cfg, params_file_override)
 
         merged_rtabmap = write_temp_yaml(rtabmap_cfg, prefix="vehkernel_rtabmap_")
         nodes: list[Node] = []
 
-        if use_3d_cloud:
+        if has_depth_cam:
             nodes.extend([
                 Node(
                     package="vehkernel_bringup",
-                    executable="scan_to_cloud",
-                    name="scan_to_cloud",
-                    output="screen",
-                    parameters=[{"use_sim_time": use_sim_time}],
-                    remappings=[
-                        ("scan", scan_topic),
-                        ("scan_cloud", "/rtabmap/lidar_cloud"),
-                    ],
-                ),
-                Node(
-                    package="rtabmap_util",
-                    executable="point_cloud_xyz",
-                    name="point_cloud_xyz",
+                    executable="depth_range_filter",
+                    name="depth_range_filter",
                     output="screen",
                     parameters=[merged_rtabmap],
                     remappings=[
-                        ("depth/image", f"/{cam_name}/depth/image_raw"),
-                        ("depth/camera_info", f"/{cam_name}/depth/camera_info"),
-                        ("cloud", "/rtabmap/depth_cloud"),
+                        ("depth/image_raw", f"/{cam_name}/depth/image_raw"),
+                        ("depth/image_filtered", "/rtabmap/depth_filtered"),
                     ],
                 ),
                 Node(
-                    package="rtabmap_util",
-                    executable="point_cloud_aggregator",
-                    name="point_cloud_aggregator",
+                    package="rtabmap_sync",
+                    executable="rgbd_sync",
+                    name="rgbd_sync",
                     output="screen",
                     parameters=[merged_rtabmap],
                     remappings=[
-                        ("cloud1", "/rtabmap/lidar_cloud"),
-                        ("cloud2", "/rtabmap/depth_cloud"),
-                        ("combined_cloud", "/rtabmap/scan_cloud"),
+                        ("rgb/image", f"/{cam_name}/color/image_raw"),
+                        ("depth/image", "/rtabmap/depth_filtered"),
+                        ("rgb/camera_info", f"/{cam_name}/color/camera_info"),
+                        ("rgbd_image", "/rtabmap/rgbd_image"),
                     ],
                 ),
             ])
 
-        icp_odom_remappings = [
-            ("scan_cloud" if use_3d_cloud else "scan",
-             "/rtabmap/scan_cloud" if use_3d_cloud else scan_topic),
-            ("odom", "/rtabmap/icp_odom"),
-            ("imu", "/imu/data"),
-        ]
         nodes.append(
             Node(
                 package="rtabmap_odom",
@@ -296,7 +290,11 @@ def _launch_setup(context, *_args, **_kwargs):
                 name="icp_odometry",
                 output="screen",
                 parameters=[merged_rtabmap],
-                remappings=icp_odom_remappings,
+                remappings=[
+                    ("scan", scan_topic),
+                    ("odom", "/rtabmap/icp_odom"),
+                    ("imu", "/imu/data"),
+                ],
             )
         )
         nodes.append(
@@ -310,11 +308,13 @@ def _launch_setup(context, *_args, **_kwargs):
             )
         )
 
-        rtabmap_remappings = [("imu", "/imu/data"), ("odom", "/rtabmap/icp_odom")]
-        if use_3d_cloud:
-            rtabmap_remappings.append(("scan_cloud", "/rtabmap/scan_cloud"))
-        else:
-            rtabmap_remappings.append(("scan", scan_topic))
+        rtabmap_remappings = [
+            ("imu", "/imu/data"),
+            ("odom", "/rtabmap/icp_odom"),
+            ("scan", scan_topic),
+        ]
+        if has_depth_cam:
+            rtabmap_remappings.append(("rgbd_image", "/rtabmap/rgbd_image"))
 
         nodes.append(
             Node(
@@ -354,11 +354,6 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("mode", default_value="", description="Override localization mode"),
         DeclareLaunchArgument("map", default_value="", description="Override map name or YAML path"),
         DeclareLaunchArgument("use_sim_time", default_value="false", description="Use /clock simulation time"),
-        DeclareLaunchArgument(
-            "rtabmap_6dof",
-            default_value="false",
-            description="Disable 3-DoF constraint in RTAB-Map (Reg/Force3DoF=false)",
-        ),
         DeclareLaunchArgument(
             "elevator_monitor",
             default_value="false",
