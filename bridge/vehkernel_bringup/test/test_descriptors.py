@@ -287,20 +287,24 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert icp["frame_id"] == "base_link"
     assert icp["odom_frame_id"] == "icp_odom"
     assert icp["guess_frame_id"] == "odom"
+    assert icp["guess_min_translation"] == 0.005
+    assert icp["guess_min_rotation"] == 0.005
     assert icp["publish_tf"] is False
     assert icp["publish_null_when_lost"] is False
     assert icp["deskewing"] is True
     assert icp["deskewing_slerp"] is True
+    assert icp["scan_range_min"] == 0.25
     assert icp["scan_voxel_size"] == 0.05
     assert icp["scan_normal_k"] == 10
     assert icp["Odom/Strategy"] == "0"
     assert icp["Odom/ResetCountdown"] == "5"
+    assert icp["Odom/ScanKeyFrameThr"] == "0.60"
     assert icp["OdomF2M/ScanMaxSize"] == "3000"
     assert icp["Reg/Strategy"] == "1"
     assert icp["Reg/Force3DoF"] == "true"
     assert icp["Icp/PointToPlane"] == "true"
+    assert icp["Icp/PointToPlaneK"] == "10"
     assert icp["Icp/PointToPlaneMinComplexity"] == "0.02"
-    assert icp["Icp/RangeMin"] == "0.25"
     assert icp["Icp/MaxCorrespondenceDistance"] == "0.20"
     assert icp["Icp/CorrespondenceRatio"] == "0.30"
     assert icp["Icp/Iterations"] == "30"

@@ -6,6 +6,9 @@ icp_odometry:
     frame_id: base_link
     odom_frame_id: icp_odom
     guess_frame_id: odom
+    # Gate ICP updates on cumulative wheel-odom motion so stationary robots have zero creep and low CPU.
+    guess_min_translation: 0.005
+    guess_min_rotation: 0.005
     # Disabled here; icp_odom_tf_broadcaster publishes future-dated icp_odom -> odom at 20 Hz so Nav2 does not stall or extrapolate.
     publish_tf: false
     publish_null_when_lost: false
@@ -13,12 +16,14 @@ icp_odometry:
     deskewing_slerp: true
     qos: 2
     qos_imu: 2
+    scan_range_min: 0.25
     scan_voxel_size: 0.05
     scan_normal_k: 10
 
     Odom/Strategy: "0"
     Odom/Holonomic: "false"
     Odom/ResetCountdown: "5"
+    Odom/ScanKeyFrameThr: "0.60"
     OdomF2M/ScanMaxSize: "3000"
     OdomF2M/ScanSubtractRadius: "0.05"
 
@@ -27,8 +32,8 @@ icp_odometry:
 
     Icp/Strategy: "1"
     Icp/PointToPlane: "true"
+    Icp/PointToPlaneK: "10"
     Icp/PointToPlaneMinComplexity: "0.02"
-    Icp/RangeMin: "0.25"
     Icp/MaxCorrespondenceDistance: "0.20"
     Icp/CorrespondenceRatio: "0.30"
     Icp/OutlierRatio: "0.70"
