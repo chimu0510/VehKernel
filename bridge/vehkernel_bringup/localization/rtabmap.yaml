@@ -58,7 +58,7 @@ rtabmap:
     qos_scan: 2
     qos_imu: 2
     qos_odom: 2
-    qos_rgbd: 2
+    qos_image: 2
 
     # Registration and loop closure (3-DoF 2D LiDAR ICP + Astra S RGB-D visual loop closure).
     Optimizer/Strategy: "1"

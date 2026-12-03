@@ -331,6 +331,8 @@ def test_rtabmap_descriptor_and_params_yaml() -> None:
     assert rt["subscribe_odom"] is True
     assert rt["odom_sensor_sync"] is True
     assert rt["qos_odom"] == 2
+    assert rt["qos_image"] == 2
+    assert "qos_rgbd" not in rt
     assert rt["map_frame_id"] == "map"
     assert rt["frame_id"] == "base_link"
     assert rt["subscribe_depth"] is False
