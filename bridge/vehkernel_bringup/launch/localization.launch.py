@@ -235,14 +235,15 @@ def _launch_setup(context, *_args, **_kwargs):
             "Kp/MaxFeatures": "400" if has_depth_cam else "-1",
         }
         if loc.mode == "localization":
-            # In localization mode the map graph is frozen: match live scans against the assembled
-            # global scan map with Point-to-Point ICP (stored 2D scans are XYI without normals, so
-            # estimating normals on the merged global cloud from a single origin flips ~50% of wall
-            # normals and causes libpointmatcher to reject valid correspondences). Keep icp_odometry
-            # on Point-to-Plane. One-to-many proximity doubles CorrespondenceRatio internally, so
-            # 0.20 yields an effective 0.40 threshold tolerant of dynamic office clutter.
+            # In localization mode the map graph is frozen: match live scans against local
+            # multi-neighbor merged scans (ProximityPathMaxNeighbors=10) rather than the full
+            # global scan map, because createGlobalScanMap() concatenates raw scans without
+            # ray-tracing and blurs far corners with distant grazing hits into a 30-40 cm thick
+            # ghost band that traps ICP. Keep RGB-D BoW global loop closure active and use
+            # Point-to-Point ICP on rtabmap (icp_odometry stays on Point-to-Plane) with
+            # OutlierRatio=0.90 so narrow-corridor end-walls are not trimmed.
             rtabmap_overrides.update({
-                "RGBD/ProximityGlobalScanMap": "true",
+                "RGBD/ProximityGlobalScanMap": "false",
                 "RGBD/ProximityMergedScanCovFactor": "10.0",
                 "RGBD/LinearUpdate": "0.1",
                 "RGBD/AngularUpdate": "0.1",

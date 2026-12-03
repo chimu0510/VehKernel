@@ -599,7 +599,7 @@ interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800 }
     assert rt_lidar["Reg/Strategy"] == "1"
     assert rt_lidar["Kp/MaxFeatures"] == "-1"
 
-    # Localization mode applies global scan-map matching and wider capture basins without changing mapping defaults.
+    # Localization mode uses local multi-neighbor merged scan matching with wider capture basins.
     fake_db = tmp_path / "office.db"
     fake_db.write_bytes(b"")
     ctx_loc = _MockContext({
@@ -623,7 +623,7 @@ interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 460800 }
     rt_loc = merged_loc["rtabmap"]["ros__parameters"]
     assert rt_loc["Mem/IncrementalMemory"] == "false"
     assert rt_loc["Mem/InitWMWithAllNodes"] == "true"
-    assert rt_loc["RGBD/ProximityGlobalScanMap"] == "true"
+    assert rt_loc["RGBD/ProximityGlobalScanMap"] == "false"
     assert rt_loc["RGBD/ProximityMergedScanCovFactor"] == "10.0"
     assert rt_loc["RGBD/LinearUpdate"] == "0.1"
     assert rt_loc["RGBD/AngularUpdate"] == "0.1"
