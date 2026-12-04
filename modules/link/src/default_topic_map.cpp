@@ -77,7 +77,7 @@ struct DefaultStreams {
     TopicStreamOf<msg::ActuatorOutputs> outputs{MaxRate{50.0F}, 0};
     TopicStreamOf<msg::AllocationStatus> allocation{MaxRate{50.0F}, 0};  // with the control chain
     TopicStreamOf<msg::BodyVelocityMeasurement> measurement{MaxRate{50.0F}, 0};
-    TopicStreamOf<msg::VehicleLocalOdometry> odometry{MaxRate{50.0F}, 0};
+    TopicStreamOf<msg::VehicleLocalOdometry> odometry{MaxRate{100.0F}, 0};
     TopicStreamOf<msg::ManualControlInput> gamepad{MaxRate{50.0F}, 0};
     TopicStreamOf<msg::ActuatorSetpoint> setpoint{Inbound{.setpoint = true}, 0};
     TopicStreamOf<msg::ActuatorPulse> pulse_setpoint{Inbound{.setpoint = true}, 0};

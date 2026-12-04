@@ -72,7 +72,7 @@ struct LinkStats {
 
 class Link final : public core::WorkItem {
 public:
-    static constexpr std::uint32_t default_interval_us = 5'000;
+    static constexpr std::uint32_t default_interval_us = 2'000;
     static constexpr std::uint32_t status_interval_us = 1'000'000;
 
     struct Config {

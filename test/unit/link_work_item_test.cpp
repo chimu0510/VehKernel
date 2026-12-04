@@ -343,10 +343,12 @@ TEST_F(LinkTest, SendsALatestValueTopicAtMostAtItsRate)
     link.start();
     connect();
 
-    // Published at 200 Hz for one second, sent at 10 Hz: the newest each time.
+    // Published at 1 / default_interval_us for one second, sent at 10 Hz: the newest each time.
+    constexpr std::uint32_t steps_per_s = 1'000'000U / Link::default_interval_us;
+    constexpr std::uint32_t steps_per_sample = steps_per_s / 10U;
     vk::core::Publication<Topic> publication;
     std::vector<std::uint32_t> received;
-    for (std::uint32_t value = 1; value <= 200; ++value) {
+    for (std::uint32_t value = 1; value <= steps_per_s; ++value) {
         publication.publish({.timestamp = fake_now, .value = value});
         step();
         const auto values = host.receive_values(Topic::topic_id);
@@ -354,7 +356,7 @@ TEST_F(LinkTest, SendsALatestValueTopicAtMostAtItsRate)
     }
     ASSERT_EQ(received.size(), 10U);
     for (std::size_t i = 0; i < received.size(); ++i) {
-        EXPECT_EQ(received[i], 1 + 20 * i);
+        EXPECT_EQ(received[i], 1 + steps_per_sample * i);
     }
 }
 
@@ -363,18 +365,20 @@ TEST_F(LinkTest, StopsSendingWhenThePeerFallsSilent)
     using Topic = Sample<4, 1>;
     TopicStreamOf<Topic> stream(vk::link::every_sample);
     const std::array<TopicStream*, 1> map{&stream};
-    Link link("link_test", transport, map, {.peer_timeout_us = 20'000}, queue);
+    constexpr std::uint64_t peer_timeout_us = 20'000;
+    Link link("link_test", transport, map, {.peer_timeout_us = peer_timeout_us}, queue);
     link.start();
     connect();
     host.send_time_sync();  // heard in the first run below
 
+    constexpr int timeout_runs = static_cast<int>(peer_timeout_us / Link::default_interval_us);
     vk::core::Publication<Topic> publication;
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < timeout_runs + 6; ++i) {
         publication.publish({.timestamp = fake_now, .value = 7});
         step();
     }
-    // Sent in the run the peer was heard and until the timeout (20 ms, four runs), then nothing.
-    EXPECT_EQ(host.receive_values(Topic::topic_id).size(), 5U);
+    // Sent in the run the peer was heard and until the timeout (20 ms), then nothing.
+    EXPECT_EQ(host.receive_values(Topic::topic_id).size(), static_cast<std::size_t>(timeout_runs + 1));
     EXPECT_EQ(link.link_stats().handshake_state, vk::link::HandshakeState::PeerSilent);
 }
 
@@ -639,10 +643,10 @@ TEST_F(LinkTest, ASerialLinkScaledToItsBaudRateDropsNoFrame)
     host.receive();
     const std::uint32_t drops_after_handshake = link.link_stats().drops;
 
-    // The port carries baud / 10 bytes a second; each run may take what has
-    // accumulated since the last one.
+    // The port carries baud / 10 bytes a second; seed one frame of TX buffer
+    // headroom so the first frame fits, then accumulate baud / 10 per run.
     vk::core::Publication<Sample<28, 8>> publication;
-    float budget = 0.0F;
+    auto budget = static_cast<float>(vk::link::max_wire_size);
     for (int run = 0; run < 200; ++run) {
         for (std::uint32_t sample = 0; sample < 5; ++sample) {  // 1000 samples a second
             publication.publish({.timestamp = fake_now, .value = sample});
