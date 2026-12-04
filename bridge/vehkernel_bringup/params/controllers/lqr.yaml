@@ -29,7 +29,7 @@ controller_server:
       min_turning_radius: 0.30
       curvature_wz_fraction: 0.65
       curvature_preview_dist: 0.45
-      prediction_horizon_s: 0.20
+      prediction_horizon_s: 0.15
       # Nav2 velocity_smoother enforces the vehicle's acc_lim_theta downstream; disabling
       # internal angular slew clamping avoids double slew-limiting phase lag.
       enable_angular_slew_limit: false
@@ -49,7 +49,7 @@ controller_server:
       collision_check_horizon_s: 0.50
       collision_check_dt: 0.05
       obstacle_probe_horizon_s: 0.55
-      braking_lag_time_s: 0.20
+      braking_lag_time_s: 0.12
       braking_cell_margin_m: 0.025
       min_regulated_linear_vel: 0.05
       obstacle_stop_grace_s: 1.2

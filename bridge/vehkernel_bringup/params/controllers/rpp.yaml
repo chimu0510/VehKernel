@@ -11,11 +11,10 @@ controller_server:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       desired_linear_vel: 0.5
       lookahead_dist: 0.45
-      min_lookahead_dist: 0.30
+      min_lookahead_dist: 0.28
       max_lookahead_dist: 0.65
-      # Keep lookahead_time at 1.5 s until C50C MCU inner-loop lag is tightened (<= 100 ms);
-      # lowering it on the 260 ms plant drops phase margin below 30 deg.
-      lookahead_time: 1.5
+      # Tuned for the C50C MCU inner loop (tau_w <= 100 ms; 25.7 ms cmd_vel -> odom, 147 ms cmd_vel_nav -> odom).
+      lookahead_time: 1.15
       rotate_to_heading_angular_vel: 1.0
       transform_tolerance: 0.25
       use_velocity_scaled_lookahead_dist: true
