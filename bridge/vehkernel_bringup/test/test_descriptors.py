@@ -953,6 +953,13 @@ def test_foxglove_launch_and_navigation_args(monkeypatch: pytest.MonkeyPatch) ->
     assert declared["localization_params_file"] == ""
     assert "rtabmap_6dof" not in declared
 
+    from launch.actions import GroupAction
+
+    scoped_groups = [
+        entity for entity in nav_ld.entities if isinstance(entity, GroupAction) and entity._GroupAction__scoped
+    ]
+    assert len(scoped_groups) >= 2, "localization and foxglove includes must be scoped so params_file does not leak"
+
 
 def test_slam_toolbox_launch_selects_localization_launch_for_localization_mode(
     monkeypatch: pytest.MonkeyPatch,

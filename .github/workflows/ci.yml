@@ -160,7 +160,7 @@ jobs:
                 ros-jazzy-tf2-ros
               colcon build --packages-up-to vehkernel_bridge vehkernel_bringup vehkernel_calibrate --cmake-args -DVK_CLANG_TIDY=ON
               source install/setup.bash
-              colcon test --packages-select vehkernel_bridge vehkernel_nav_behaviors vehkernel_bringup vehkernel_calibrate --ctest-args --repeat until-pass:2
+              colcon test --packages-select vehkernel_bridge vehkernel_lqr_controller vehkernel_nav_behaviors vehkernel_bringup vehkernel_calibrate --ctest-args --repeat until-pass:2
               colcon test-result --verbose
             '
 

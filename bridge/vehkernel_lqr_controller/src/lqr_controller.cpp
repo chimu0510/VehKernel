@@ -80,23 +80,28 @@ constexpr const char* kDebugTopic = "/vehkernel/lqr_debug";
     }
 
     const auto timeout = tf2::durationFromSec(std::max(0.0, tolerance_sec));
+    auto lookup_latest = [&]() {
+        try {
+            out = tf->lookupTransform(target_frame, source_frame, tf2::TimePointZero, timeout);
+            return true;
+        } catch (const tf2::TransformException&) {
+            return false;
+        }
+    };
+
     if (!is_zero_stamp(stamp)) {
         try {
             out = tf->lookupTransform(target_frame, source_frame, stamp, timeout);
             return true;
         } catch (const tf2::ExtrapolationException&) {
             // Fall back to latest available transform if the global plan timestamp is slightly stale.
+            return lookup_latest();
         } catch (const tf2::TransformException&) {
             return false;
         }
     }
 
-    try {
-        out = tf->lookupTransform(target_frame, source_frame, tf2::TimePointZero, timeout);
-        return true;
-    } catch (const tf2::TransformException&) {
-        return false;
-    }
+    return lookup_latest();
 }
 
 }  // namespace
@@ -147,7 +152,7 @@ void LqrController::configure(
     auto load_size = [&](std::string_view suffix, std::size_t& field, std::int64_t min_value) {
         std::string key = prefix;
         key.append(suffix);
-        std::int64_t raw = static_cast<std::int64_t>(field);
+        auto raw = static_cast<std::int64_t>(field);
         nav2_util::declare_parameter_if_not_declared(node, key, rclcpp::ParameterValue(raw));
         node->get_parameter(key, raw);
         if (raw < min_value) {
@@ -302,8 +307,12 @@ void LqrController::setPlan(const nav_msgs::msg::Path& path)
                     "LqrController: failed to transform path from '%s' to '%s'",
                     source_frame.c_str(),
                     tracking_frame.c_str());
-                throw nav2_core::ControllerTFError{
-                    "LqrController failed to transform path from '" + source_frame + "' to '" + tracking_frame + "'"};
+                std::string message = "LqrController failed to transform path from '";
+                message += source_frame;
+                message += "' to '";
+                message += tracking_frame;
+                message += '\'';
+                throw nav2_core::ControllerTFError{message};
             }
             cached_source_frame = source_frame;
             has_cached_transform = true;

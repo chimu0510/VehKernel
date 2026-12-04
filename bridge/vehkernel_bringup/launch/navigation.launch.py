@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -117,18 +117,23 @@ def generate_launch_description() -> LaunchDescription:
             PythonLaunchDescriptionSource(str(bringup_launch / "sensors.launch.py")),
             launch_arguments={"vehicle": vehicle}.items(),
         ),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(str(bringup_launch / "localization.launch.py")),
-            launch_arguments={
-                "vehicle": vehicle,
-                "localization": localization,
-                "mode": mode,
-                "map": map_arg,
-                "use_sim_time": use_sim_time,
-                "elevator_monitor": LaunchConfiguration("elevator_monitor"),
-                "elevator_monitor_dry_run": LaunchConfiguration("elevator_monitor_dry_run"),
-                "params_file": LaunchConfiguration("localization_params_file"),
-            }.items(),
+        GroupAction(
+            scoped=True,
+            actions=[
+                IncludeLaunchDescription(
+                    PythonLaunchDescriptionSource(str(bringup_launch / "localization.launch.py")),
+                    launch_arguments={
+                        "vehicle": vehicle,
+                        "localization": localization,
+                        "mode": mode,
+                        "map": map_arg,
+                        "use_sim_time": use_sim_time,
+                        "elevator_monitor": LaunchConfiguration("elevator_monitor"),
+                        "elevator_monitor_dry_run": LaunchConfiguration("elevator_monitor_dry_run"),
+                        "params_file": LaunchConfiguration("localization_params_file"),
+                    }.items(),
+                ),
+            ],
         ),
         OpaqueFunction(function=_nav2_setup),
         IncludeLaunchDescription(
@@ -140,12 +145,17 @@ def generate_launch_description() -> LaunchDescription:
                 "udp_port": LaunchConfiguration("bridge_udp_port"),
             }.items(),
         ),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(str(bringup_launch / "foxglove.launch.py")),
+        GroupAction(
+            scoped=True,
             condition=IfCondition(LaunchConfiguration("foxglove")),
-            launch_arguments={
-                "port": LaunchConfiguration("foxglove_port"),
-                "use_sim_time": use_sim_time,
-            }.items(),
+            actions=[
+                IncludeLaunchDescription(
+                    PythonLaunchDescriptionSource(str(bringup_launch / "foxglove.launch.py")),
+                    launch_arguments={
+                        "port": LaunchConfiguration("foxglove_port"),
+                        "use_sim_time": use_sim_time,
+                    }.items(),
+                ),
+            ],
         ),
     ])

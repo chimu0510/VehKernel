@@ -111,12 +111,43 @@ void populate_segment_geometry(PathSegment& segment, double min_turning_radius, 
     }
     segment.total_length = segment.points.back().arc_length;
 
-    if (count < 3) {
-        for (auto& pt : segment.points) {
-            pt.curvature = 0.0;
-        }
+    const double reverse_offset = segment.is_reverse() ? std::numbers::pi : 0.0;
+    if (count == 1) {
+        segment.points[0].tangent_theta = wrap_angle(segment.points[0].pose.theta);
+        segment.points[0].curvature = 0.0;
         return;
     }
+
+    auto chord_heading = [reverse_offset](const Pose2D& from, const Pose2D& to, double fallback) noexcept {
+        const double dx = to.x - from.x;
+        const double dy = to.y - from.y;
+        if (std::hypot(dx, dy) < kMinPointSpacing) {
+            return wrap_angle(fallback);
+        }
+        return wrap_angle(std::atan2(dy, dx) + reverse_offset);
+    };
+
+    if (count == 2) {
+        const double edge = chord_heading(segment.points[0].pose, segment.points[1].pose, segment.points[0].pose.theta);
+        segment.points[0].tangent_theta = edge;
+        segment.points[1].tangent_theta = edge;
+        segment.points[0].curvature = 0.0;
+        segment.points[1].curvature = 0.0;
+        return;
+    }
+
+    for (std::size_t i = 1; i + 1 < count; ++i) {
+        segment.points[i].tangent_theta = chord_heading(
+            segment.points[i - 1].pose, segment.points[i + 1].pose, segment.points[i].pose.theta);
+    }
+    const double start_edge =
+        chord_heading(segment.points[0].pose, segment.points[1].pose, segment.points[0].pose.theta);
+    segment.points[0].tangent_theta =
+        wrap_angle(start_edge + wrap_angle(start_edge - segment.points[1].tangent_theta));
+    const double end_edge = chord_heading(
+        segment.points[count - 2].pose, segment.points[count - 1].pose, segment.points[count - 1].pose.theta);
+    segment.points[count - 1].tangent_theta =
+        wrap_angle(end_edge + wrap_angle(end_edge - segment.points[count - 2].tangent_theta));
 
     const std::size_t stride_cap = std::max<std::size_t>(1, curvature_window);
     std::vector<double> raw_kappa(count, 0.0);
@@ -374,7 +405,12 @@ std::vector<PathSegment> PathSegmenter::segment(
         seg.direction = SegmentDirection::Forward;
         seg.source_start_index = 0;
         seg.source_end_index = path.size() - 1;
-        seg.points.push_back(PathPoint{.pose = unique[0].pose, .arc_length = 0.0, .curvature = 0.0});
+        seg.points.push_back(PathPoint{
+            .pose = unique[0].pose,
+            .arc_length = 0.0,
+            .curvature = 0.0,
+            .tangent_theta = unique[0].pose.theta,
+        });
         seg.total_length = 0.0;
         segments.push_back(std::move(seg));
         return segments;
@@ -501,7 +537,7 @@ FrenetProjection project_onto_segment(
     Pose2D ref{};
     ref.x = a.pose.x + (best_t * (b.pose.x - a.pose.x));
     ref.y = a.pose.y + (best_t * (b.pose.y - a.pose.y));
-    ref.theta = wrap_angle(a.pose.theta + (best_t * wrap_angle(b.pose.theta - a.pose.theta)));
+    ref.theta = wrap_angle(a.tangent_theta + (best_t * wrap_angle(b.tangent_theta - a.tangent_theta)));
 
     const double arc_s = a.arc_length + (best_t * (b.arc_length - a.arc_length));
     const double dx = pose.x - ref.x;

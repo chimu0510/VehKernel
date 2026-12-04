@@ -723,5 +723,48 @@ TEST(LqrControllerCoreTest, ConfigureValidationPreservesPreviousValidState)
     EXPECT_DOUBLE_EQ(controller.config().q_lateral, valid_cfg.q_lateral);
 }
 
+TEST(LqrControllerCoreTest, QuantizedPlannerHeadingHasZeroSteadyStateLateralBias)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.wz_max = 1.50;
+    cfg.q_lateral = 12.0;
+    cfg.q_heading = 4.0;
+    cfg.r_angular = 1.0;
+    cfg.xy_goal_tolerance = 0.10;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    // Straight path at true geometric heading 1.72 rad, with pose.theta biased by -0.06 rad
+    // (mimicking SmacPlannerHybrid 72-bin angle quantization on off-grid straight segments).
+    const double true_heading = 1.72;
+    const double quantized_heading = true_heading - 0.06;
+    std::vector<Pose2D> path;
+    for (int i = 0; i <= 60; ++i) {
+        const double s = 0.05 * static_cast<double>(i);
+        path.push_back(Pose2D{
+            .x = s * std::cos(true_heading),
+            .y = s * std::sin(true_heading),
+            .theta = quantized_heading,
+        });
+    }
+    ASSERT_TRUE(controller.set_path(path));
+
+    Pose2D pose{0.0, 0.0, true_heading};
+    Velocity2D vel{0.50, 0.0};
+    double max_abs_ey = 0.0;
+    for (int step = 0; step < 80; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+        max_abs_ey = std::max(max_abs_ey, std::abs(res.debug.e_y));
+        pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+        vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+    }
+
+    EXPECT_LT(max_abs_ey, 1e-3);
+}
+
 }  // namespace
 }  // namespace vehkernel_lqr_controller

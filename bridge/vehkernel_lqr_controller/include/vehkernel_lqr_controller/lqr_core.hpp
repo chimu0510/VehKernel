@@ -92,8 +92,9 @@ enum class SegmentDirection : std::uint8_t {
 
 struct PathPoint {
     Pose2D pose{};
-    double arc_length{0.0};  // Cumulative arc length from segment start (m).
-    double curvature{0.0};   // Signed kinematic curvature kappa_ref = d(theta)/d(s_signed) (1/m).
+    double arc_length{0.0};     // Cumulative arc length from segment start (m).
+    double curvature{0.0};      // Signed kinematic curvature kappa_ref = d(theta)/d(s_signed) (1/m).
+    double tangent_theta{0.0};  // Geometric path tangent heading (rad, shifted by pi on reverse segments).
 };
 
 struct PathSegment {
