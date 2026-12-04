@@ -563,10 +563,19 @@ geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
                 if (!obstacle_hold_active_) {
                     obstacle_hold_active_ = true;
                     obstacle_hold_start_time_ = now_time;
-                } else if ((now_time - obstacle_hold_start_time_).seconds() > stop_grace_s) {
-                    obstacle_hold_active_ = false;
-                    core_.reset_command_state();
-                    throw nav2_core::NoValidControl{"LqrController: obstacle hold grace timeout exceeded"};
+                } else {
+                    const double hold_elapsed = (now_time - obstacle_hold_start_time_).seconds();
+                    if (hold_elapsed < 0.0) {
+                        obstacle_hold_start_time_ = now_time;
+                    } else if (hold_elapsed > stop_grace_s) {
+                        obstacle_hold_active_ = false;
+                        core_.reset_command_state();
+                        RCLCPP_WARN(
+                            logger_,
+                            "LqrController: obstacle hold grace timeout (%.2f s) exceeded; triggering recovery",
+                            stop_grace_s);
+                        throw nav2_core::NoValidControl{"LqrController: obstacle hold grace timeout exceeded"};
+                    }
                 }
             } else {
                 obstacle_hold_active_ = false;

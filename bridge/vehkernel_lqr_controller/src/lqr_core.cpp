@@ -922,7 +922,30 @@ LqrStepResult LqrControllerCore::evaluate_step(
                                   (seg.is_reverse() && along > kGoalOvershootMarginM);
             if (overshot) {
                 state.path_heading_aligning = false;
-                const double pull_speed = std::min(config_.min_approach_linear_velocity, std::abs(along));
+                if (commit_state && regulation.hold_stop) {
+                    const double v_cmd = slew_clamp_linear(0.0, prev_cmd.linear_x, config_);
+                    const double w_cmd = slew_clamp_angular(0.0, prev_cmd.angular_z, config_);
+                    result.command.linear_x = v_cmd;
+                    result.command.angular_z = w_cmd;
+                    result.debug.e_y = proj.e_y;
+                    result.debug.e_theta = wrap_angle(current_pose.theta - goal_pose.theta);
+                    result.debug.kappa_ref = 0.0;
+                    result.debug.v_cmd = v_cmd;
+                    result.debug.w_ff = 0.0;
+                    result.debug.w_fb = 0.0;
+                    result.debug.w_cmd = w_cmd;
+                    result.debug.segment_index = state.active_segment_index;
+                    result.debug.segment_reverse = seg.is_reverse();
+                    result.debug.remaining_segment_length = 0.0;
+                    result.debug.goal_heading_aligning = false;
+                    result.debug.path_heading_aligning = false;
+                    result.valid = true;
+                    return result;
+                }
+                double pull_speed = std::min(config_.min_approach_linear_velocity, std::abs(along));
+                if (regulation.has_speed_cap) {
+                    pull_speed = std::min(pull_speed, std::max(0.0, regulation.max_speed));
+                }
                 const double v_target = std::clamp(
                     (along >= 0.0) ? pull_speed : -pull_speed, config_.vx_min, config_.vx_max);
                 const double v_cmd = commit_state ? slew_clamp_linear(v_target, prev_cmd.linear_x, config_) : v_target;
@@ -1041,12 +1064,12 @@ LqrStepResult LqrControllerCore::evaluate_step(
         const double braking_preview =
             ((v_prev_abs * v_prev_abs) / (2.0 * decel_mag)) + (v_prev_abs * config_.prediction_horizon_s);
         const double preview_arc = std::max(config_.curvature_preview_dist, braking_preview);
-        const double arc_limit = proj.arc_length + preview_arc;
-        for (std::size_t i = proj.point_index; i < seg.points.size(); ++i) {
-            if (i > proj.point_index && seg.points[i].arc_length > arc_limit) {
+        const double arc_limit = ctrl_proj.arc_length + preview_arc;
+        for (std::size_t i = ctrl_proj.point_index; i < seg.points.size(); ++i) {
+            if (i > ctrl_proj.point_index && seg.points[i].arc_length > arc_limit) {
                 break;
             }
-            const double ds = std::max(0.0, seg.points[i].arc_length - proj.arc_length);
+            const double ds = std::max(0.0, seg.points[i].arc_length - ctrl_proj.arc_length);
             const double v_corner = compute_curvature_speed_limit(config_, std::abs(seg.points[i].curvature));
             const double v_entry = std::sqrt((v_corner * v_corner) + (2.0 * decel_mag * ds));
             v_curv_limit = std::min(v_curv_limit, v_entry);

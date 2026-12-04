@@ -1217,6 +1217,49 @@ TEST(LqrControllerCoreTest, BrakingEnvelopeCurvaturePreviewDeceleratesSmoothlyBe
     ASSERT_TRUE(near_preview.valid);
     EXPECT_LT(near_preview.command.linear_x, 0.48);
     EXPECT_GT(near_preview.command.linear_x, 0.18);
+
+    // With prediction_horizon_s = 0.20 s (and Shipped TOML ax_min = -0.60, vx = 0.35),
+    // ctrl_proj sits 0.07 m ahead (at 2.02 m when robot is at 1.95 m), so braking begins
+    // prediction_horizon_s early and tapers smoothly before the unpredicted pose reaches it.
+    cfg.vx_max = 0.35;
+    cfg.ax_min = -0.60;
+    cfg.prediction_horizon_s = 0.20;
+    ASSERT_TRUE(controller.configure(cfg));
+    ASSERT_TRUE(controller.set_path(path));
+    const LqrStepResult pred_near =
+        controller.preview_nominal_command(Pose2D{1.95, 0.0, 0.0}, Velocity2D{0.35, 0.0});
+    ASSERT_TRUE(pred_near.valid);
+    EXPECT_LT(pred_near.command.linear_x, 0.34);
+    EXPECT_GT(pred_near.command.linear_x, 0.18);
+}
+
+TEST(LqrControllerCoreTest, GoalOvershootPullBackRespectsObstacleHold)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.35;
+    cfg.vx_min = -0.20;
+    cfg.ax_min = -0.60;
+    cfg.az_max = 1.20;
+    cfg.enable_angular_slew_limit = true;
+    cfg.xy_goal_tolerance = 0.10;
+    cfg.min_approach_linear_velocity = 0.10;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 1.0, 0.05, false);
+    ASSERT_TRUE(controller.set_path(path));
+
+    // Overshot 0.15 m past goal (outside xy_goal_tolerance = 0.10 m) with heading error.
+    const Pose2D overshot_pose{1.15, 0.0, 0.25};
+    const LqrObstacleRegulation hold{.has_speed_cap = true, .max_speed = 0.0, .hold_stop = true};
+    LqrStepResult res{};
+    for (int i = 0; i < 15; ++i) {
+        res = controller.compute_command(overshot_pose, Velocity2D{-0.10, 0.20}, hold);
+        ASSERT_TRUE(res.valid);
+    }
+    EXPECT_NEAR(res.command.linear_x, 0.0, 1e-6);
+    EXPECT_NEAR(res.command.angular_z, 0.0, 1e-6);
 }
 
 }  // namespace
