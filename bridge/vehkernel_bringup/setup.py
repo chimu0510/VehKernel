@@ -18,6 +18,7 @@ setup(
         ("share/" + package_name + "/localization", glob("localization/*.toml") + glob("localization/*.yaml")),
         ("share/" + package_name + "/maps", glob("maps/*.yaml") + glob("maps/*.pgm")),
         ("share/" + package_name + "/params", glob("params/*.yaml") + glob("params/*.xml")),
+        ("share/" + package_name + "/params/controllers", glob("params/controllers/*.yaml")),
         ("share/" + package_name + "/rviz", glob("rviz/*.rviz")),
         ("share/" + package_name + "/sensors", glob("sensors/*.toml")),
         ("share/" + package_name + "/vehicles", glob("vehicles/*.toml")),

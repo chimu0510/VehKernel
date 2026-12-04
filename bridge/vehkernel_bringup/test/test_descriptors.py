@@ -233,6 +233,25 @@ def test_merged_nav2_params_and_write_temp_yaml_emit_no_aliases(monkeypatch: pyt
 
     loaded = yaml.safe_load(merged_text)
     assert isinstance(loaded, dict)
+    assert loaded["controller_server"]["ros__parameters"]["controller_frequency"] == 20.0
+    assert (
+        loaded["controller_server"]["ros__parameters"]["FollowPath"]["plugin"]
+        == "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+    )
+    assert "batch_size" not in loaded["controller_server"]["ros__parameters"]["FollowPath"]
+
+    mppi_path = Path(launch_helpers.build_merged_nav2_params_file(profile, controller="mppi"))
+    try:
+        mppi_loaded = yaml.safe_load(mppi_path.read_text(encoding="utf-8"))
+    finally:
+        mppi_path.unlink(missing_ok=True)
+    assert mppi_loaded["controller_server"]["ros__parameters"]["controller_frequency"] == 10.0
+    assert mppi_loaded["controller_server"]["ros__parameters"]["FollowPath"]["plugin"] == (
+        "nav2_mppi_controller::MPPIController"
+    )
+    assert mppi_loaded["controller_server"]["ros__parameters"]["FollowPath"]["CostCritic"]["consider_footprint"] is True
+    assert "lookahead_dist" not in mppi_loaded["controller_server"]["ros__parameters"]["FollowPath"]
+
     for costmap_key in ("local_costmap", "global_costmap"):
         cm = loaded[costmap_key][costmap_key]["ros__parameters"]
         assert cm["obstacle_layer"]["front_lidar"]["topic"] == "/front_lidar/scan"
@@ -642,21 +661,55 @@ def test_nav2_base_transform_tolerances() -> None:
     yaml = pytest.importorskip("yaml")
     params_path = _PKG_ROOT / "params" / "nav2_base.yaml"
     data = yaml.safe_load(params_path.read_text(encoding="utf-8"))
-    follow = data["controller_server"]["ros__parameters"]["FollowPath"]
-    assert follow["transform_tolerance"] == 0.25
-    assert follow["allow_reversing"] is True
-    assert follow["use_rotate_to_heading"] is False
-    assert follow["use_velocity_scaled_lookahead_dist"] is True
-    assert follow["min_lookahead_dist"] == 0.35
-    assert follow["max_lookahead_dist"] == 0.65
-    assert follow["max_angular_accel"] == 1.2
-    assert follow["max_allowed_time_to_collision_up_to_carrot"] == 0.80
-    assert follow["use_cost_regulated_linear_velocity_scaling"] is True
+    assert "FollowPath" not in data["controller_server"]["ros__parameters"]
+
+    rpp_data = yaml.safe_load((_PKG_ROOT / "params" / "controllers" / "rpp.yaml").read_text(encoding="utf-8"))
+    rpp_cs = rpp_data["controller_server"]["ros__parameters"]
+    assert rpp_cs["controller_frequency"] == 20.0
+    rpp_follow = rpp_cs["FollowPath"]
+    assert rpp_follow["plugin"] == "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+    assert rpp_follow["transform_tolerance"] == 0.25
+    assert rpp_follow["allow_reversing"] is True
+    assert rpp_follow["use_rotate_to_heading"] is False
+    assert rpp_follow["use_velocity_scaled_lookahead_dist"] is True
+    assert rpp_follow["max_allowed_time_to_collision_up_to_carrot"] == 0.50
+
+    mppi_data = yaml.safe_load((_PKG_ROOT / "params" / "controllers" / "mppi.yaml").read_text(encoding="utf-8"))
+    mppi_cs = mppi_data["controller_server"]["ros__parameters"]
+    assert mppi_cs["controller_frequency"] == 10.0
+    mppi_follow = mppi_cs["FollowPath"]
+    assert mppi_follow["plugin"] == "nav2_mppi_controller::MPPIController"
+    assert mppi_follow["transform_tolerance"] == 0.25
+    assert mppi_follow["motion_model"] == "DiffDrive"
+    assert mppi_follow["model_dt"] == 0.1
+    assert mppi_follow["time_steps"] == 25
+    assert mppi_follow["batch_size"] == 600
+    assert mppi_follow["vx_std"] == 0.20
+    assert mppi_follow["visualize"] is False
+    assert mppi_follow["PreferForwardCritic"]["cost_weight"] == 1.0
+    assert mppi_follow["PathAlignCritic"]["offset_from_furthest"] == 4
+    assert mppi_follow["PathAlignCritic"]["use_path_orientations"] is True
+    assert mppi_follow["PathAngleCritic"]["mode"] == 2
+    assert "CostCritic" in mppi_follow["critics"]
+
+    bt_root = ET.fromstring((_PKG_ROOT / "params" / "navigate_to_pose.xml").read_text(encoding="utf-8"))
+    dist_ctrl = bt_root.find(".//DistanceController")
+    assert dist_ctrl is not None and dist_ctrl.attrib["distance"] == "2.0"
+    assert dist_ctrl.find("./ComputePathToPose") is not None
+    assert bt_root.find(".//IsPathValid") is None
+    assert bt_root.find(".//ClearEntireCostmap[@name='ClearGlobalCostmap-Context']") is None
+    nav_recovery = bt_root.find(".//RecoveryNode[@name='NavigateRecovery']")
+    assert nav_recovery is not None
+    assert nav_recovery.find("./ReactiveFallback[@name='RecoveryFallback']") is not None
 
     planner = data["planner_server"]["ros__parameters"]["GridBased"]
     assert planner["plugin"] == "nav2_smac_planner::SmacPlannerHybrid"
     assert planner["motion_model_for_search"] == "REEDS_SHEPP"
     assert planner["minimum_turning_radius"] == 0.30
+    assert planner["cost_penalty"] == 5.0
+    assert planner["use_quadratic_cost_penalty"] is True
+    assert planner["smoother"]["w_smooth"] == 0.15
+    assert planner["smoother"]["w_data"] == 0.5
     assert planner["cache_obstacle_heuristic"] is True
 
     behaviors = data["behavior_server"]["ros__parameters"]

@@ -443,30 +443,60 @@ def test_resolve_vehicle_profile_prefers_user_dir_over_shipped(
     assert resolve_vehicle_profile_path(str(explicit), shipped_dir=shipped_dir) == explicit.resolve()
 
 
-def test_rpp_overlay_configures_limits_and_disables_local_inflation_for_polygon(tmp_path: Path) -> None:
+def test_rpp_and_mppi_overlays_configure_limits_and_footprint_flags(tmp_path: Path) -> None:
     s_dir, l_dir = _seed_descriptors(tmp_path)
     poly_file = _write(tmp_path / "poly.toml", _base_profile_text())
-    poly_overlay = generate_nav2_overlay(load_profile(poly_file, sensors_dir=s_dir, localization_dir=l_dir))
-    fp_ctrl = poly_overlay["controller_server"]["ros__parameters"]["FollowPath"]
-    local_p = poly_overlay["local_costmap"]["local_costmap"]["ros__parameters"]
-    global_p = poly_overlay["global_costmap"]["global_costmap"]["ros__parameters"]
-    assert fp_ctrl["desired_linear_vel"] == pytest.approx(0.6)
-    assert fp_ctrl["rotate_to_heading_angular_vel"] == pytest.approx(1.8)
+    poly_profile = load_profile(poly_file, sensors_dir=s_dir, localization_dir=l_dir)
+
+    # Default controller is RPP (20 Hz).
+    rpp_overlay = generate_nav2_overlay(poly_profile)
+    rpp_cs = rpp_overlay["controller_server"]["ros__parameters"]
+    assert rpp_cs["controller_frequency"] == 20.0
+    rpp_fp = rpp_cs["FollowPath"]
+    assert rpp_fp["desired_linear_vel"] == pytest.approx(0.6)
+    assert rpp_fp["rotate_to_heading_angular_vel"] == pytest.approx(1.8)
+    assert rpp_fp["max_angular_accel"] == pytest.approx(2.5)
+    assert "vx_max" not in rpp_fp
+
+    local_p = rpp_overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    global_p = rpp_overlay["global_costmap"]["global_costmap"]["ros__parameters"]
     assert local_p["inflation_layer"]["enabled"] is False
     assert local_p["footprint_padding"] == pytest.approx(0.0)
     assert global_p["footprint"] == local_p["footprint"]
-    assert global_p["footprint_padding"] == pytest.approx(-0.03)
+    assert global_p["footprint_padding"] == pytest.approx(-0.04)
     assert "robot_radius" not in global_p
+
+    # Explicit MPPI controller (10 Hz) overlays kinematic limits and enables polygon CostCritic.
+    mppi_overlay = generate_nav2_overlay(poly_profile, controller="mppi")
+    mppi_cs = mppi_overlay["controller_server"]["ros__parameters"]
+    assert mppi_cs["controller_frequency"] == 10.0
+    mppi_fp = mppi_cs["FollowPath"]
+    assert mppi_fp["vx_max"] == pytest.approx(0.6)
+    assert mppi_fp["vx_min"] == pytest.approx(-0.3)
+    assert mppi_fp["wz_max"] == pytest.approx(1.8)
+    assert mppi_fp["ax_max"] == pytest.approx(1.2)
+    assert mppi_fp["ax_min"] == pytest.approx(-1.2)
+    assert mppi_fp["az_max"] == pytest.approx(2.5)
+    assert mppi_fp["CostCritic"]["consider_footprint"] is True
+    assert "desired_linear_vel" not in mppi_fp
+    mppi_local = mppi_overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    assert mppi_local["footprint_padding"] == pytest.approx(0.025)
 
     circ_text = _base_profile_text().replace(
         "polygon = [[0.2, 0.15], [0.2, -0.15], [-0.2, -0.15], [-0.2, 0.15]]",
         "radius = 0.22",
     )
     circ_file = _write(tmp_path / "circ.toml", circ_text)
-    circ_overlay = generate_nav2_overlay(load_profile(circ_file, sensors_dir=s_dir, localization_dir=l_dir))
+    circ_profile = load_profile(circ_file, sensors_dir=s_dir, localization_dir=l_dir)
+    circ_overlay = generate_nav2_overlay(circ_profile, controller="mppi")
+    circ_fp = circ_overlay["controller_server"]["ros__parameters"]["FollowPath"]
     circ_local = circ_overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    assert circ_fp["CostCritic"]["consider_footprint"] is False
     assert circ_local["robot_radius"] == pytest.approx(0.22)
     assert "inflation_layer" not in circ_local
+
+    with pytest.raises(ValueError, match="unknown Nav2 controller"):
+        generate_nav2_overlay(poly_profile, controller="bogus")
 
 
 def test_rtabmap_overlay_switches_local_frames_to_icp_odom(tmp_path: Path) -> None:

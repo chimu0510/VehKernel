@@ -12,6 +12,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 
 from vehkernel_bringup.profile import (
+    DEFAULT_NAV2_CONTROLLER,
     LocalizationConfig,
     ProfileError,
     VehicleProfile,
@@ -19,6 +20,7 @@ from vehkernel_bringup.profile import (
     generate_nav2_overlay,
     load_localization_descriptor,
     load_profile,
+    normalize_nav2_controller,
     resolve_vehicle_profile_path as _resolve_profile_path,
 )
 
@@ -154,15 +156,23 @@ def write_temp_yaml(data: dict[str, Any], *, prefix: str = "vehkernel_") -> str:
 def build_merged_nav2_params_file(
     profile: VehicleProfile,
     *,
+    controller: str = DEFAULT_NAV2_CONTROLLER,
     user_params_file: str = "",
     use_sim_time: bool = False,
 ) -> str:
-    """Deep-merge nav2_base.yaml + generated overlay + optional user YAML into a temp file."""
-    base_path = package_share_dir() / "params" / "nav2_base.yaml"
+    """Deep-merge nav2_base.yaml + controller preset + generated overlay + optional user YAML."""
+    ctrl = normalize_nav2_controller(controller)
+    share_dir = package_share_dir()
+    base_path = share_dir / "params" / "nav2_base.yaml"
     with base_path.open("r", encoding="utf-8") as fh:
         base_params = yaml.safe_load(fh) or {}
 
-    bt_xml = package_share_dir() / "params" / "navigate_to_pose.xml"
+    controller_path = share_dir / "params" / "controllers" / f"{ctrl}.yaml"
+    with controller_path.open("r", encoding="utf-8") as fh:
+        controller_params = yaml.safe_load(fh) or {}
+    base_params = _deep_merge(base_params, controller_params)
+
+    bt_xml = share_dir / "params" / "navigate_to_pose.xml"
     if bt_xml.is_file():
         bt_params = base_params.setdefault("bt_navigator", {}).setdefault("ros__parameters", {})
         bt_params.setdefault("default_nav_to_pose_bt_xml", str(bt_xml))
@@ -175,7 +185,7 @@ def build_merged_nav2_params_file(
             if isinstance(loaded, dict):
                 user_overrides = loaded
 
-    overlay = generate_nav2_overlay(profile, user_overrides=user_overrides)
+    overlay = generate_nav2_overlay(profile, user_overrides=user_overrides, controller=ctrl)
     merged = _deep_merge(base_params, overlay)
 
     if use_sim_time:

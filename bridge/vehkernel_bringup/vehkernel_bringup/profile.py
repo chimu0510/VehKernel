@@ -25,6 +25,8 @@ ALL_SENSOR_CLASSES = IMPLEMENTED_SENSOR_CLASSES | RESERVED_SENSOR_CLASSES
 
 SENSOR_ROLES = frozenset({"slam", "localization", "obstacle"})
 INTERFACE_KINDS = frozenset({"serial", "usb", "network"})
+DEFAULT_NAV2_CONTROLLER = "rpp"
+SUPPORTED_NAV2_CONTROLLERS = frozenset({"rpp", "mppi"})
 
 _PROFILE_TOP_KEYS = frozenset({"name", "footprint", "limits", "localization", "sensor"})
 _FOOTPRINT_KEYS = frozenset({"radius", "polygon", "base_height"})
@@ -909,11 +911,23 @@ def _build_observation_layers(
     return obstacle_layer, voxel_layer
 
 
+def normalize_nav2_controller(controller: str) -> str:
+    """Validate and normalize a Nav2 controller preset name (defaults to 'rpp')."""
+    normalized = controller.strip().lower() or DEFAULT_NAV2_CONTROLLER
+    if normalized not in SUPPORTED_NAV2_CONTROLLERS:
+        allowed = ", ".join(sorted(SUPPORTED_NAV2_CONTROLLERS))
+        raise ValueError(f"unknown Nav2 controller {controller!r} (supported: {allowed})")
+    return normalized
+
+
 def generate_nav2_overlay(
     profile: VehicleProfile,
     user_overrides: dict[str, Any] | None = None,
+    *,
+    controller: str = DEFAULT_NAV2_CONTROLLER,
 ) -> dict[str, Any]:
     """Generate the Nav2 parameter overlay dictionary from a validated profile."""
+    ctrl = normalize_nav2_controller(controller)
     if profile.footprint.polygon is not None:
         pts_str = ", ".join(f"[{x:g}, {y:g}]" for x, y in profile.footprint.polygon)
         # FootprintCollisionChecker evaluates the full polygon boundary against
@@ -921,21 +935,22 @@ def generate_nav2_overlay(
         # local_costmap paints 253 out to inscribed_radius around every lethal cell,
         # which double-counts inscribed_radius on every edge of the polygon (inflating
         # effective width by +2 * inscribed_radius) and stalls RPP / recovery behaviors
-        # in corridors wider than the robot. Use exact polygon + 1 cm footprint_padding
-        # on the 2.5 cm local_costmap while keeping inflation_layer enabled on global_costmap.
+        # in corridors wider than the robot. Keep local inflation disabled on the 2.5 cm
+        # local_costmap: use 0.0 padding for RPP and 0.025 m (1 cell) safety margin for
+        # MPPI so its binary CostCritic never cuts inside corners down to 0 cm clearance.
         local_footprint_params: dict[str, Any] = {
             "footprint": f"[{pts_str}]",
-            "footprint_padding": 0.0,
+            "footprint_padding": 0.025 if ctrl == "mppi" else 0.0,
             "inflation_layer": {"enabled": False},
         }
         # SmacPlannerHybrid checks the rotated polygon footprint at every (x, y, theta) pose
         # against lethal obstacles while global_costmap inflation_layer centers paths down
-        # narrow corridors. Use -0.03 m padding (~0.6 cell on the coarse 5 cm global grid)
-        # to offset Bresenham edge rasterization so 90 cm corridors stay passable while
-        # local_costmap (2.5 cm resolution) keeps full zero-padded polygon collision checks.
+        # narrow corridors. Use -0.04 m padding (~0.8 cell on the coarse 5 cm global grid)
+        # to offset Bresenham edge rasterization and 5 cm static-map quantization so 90 cm
+        # corridors stay passable while local_costmap (2.5 cm) keeps zero-padded checks.
         global_footprint_params: dict[str, Any] = {
             "footprint": f"[{pts_str}]",
-            "footprint_padding": -0.03,
+            "footprint_padding": -0.04,
         }
     else:
         local_footprint_params = {"robot_radius": profile.footprint.radius}
@@ -959,16 +974,36 @@ def generate_nav2_overlay(
         local_costmap_params["global_frame"] = "icp_odom"
 
     lim = profile.limits
+    is_polygon = profile.footprint.polygon is not None
+    if ctrl == "mppi":
+        controller_server_params: dict[str, Any] = {
+            "controller_frequency": 10.0,
+            "enable_stamped_cmd_vel": True,
+            "FollowPath": {
+                "vx_max": lim.max_vel_x,
+                "vx_min": lim.min_vel_x,
+                "wz_max": lim.max_vel_theta,
+                "ax_max": lim.acc_lim_x,
+                "ax_min": lim.decel_lim_x,
+                "az_max": lim.acc_lim_theta,
+                "CostCritic": {
+                    "consider_footprint": is_polygon,
+                },
+            },
+        }
+    else:
+        controller_server_params = {
+            "controller_frequency": 20.0,
+            "enable_stamped_cmd_vel": True,
+            "FollowPath": {
+                "desired_linear_vel": lim.max_vel_x,
+                "rotate_to_heading_angular_vel": lim.max_vel_theta,
+                "max_angular_accel": lim.acc_lim_theta,
+            },
+        }
     overlay: dict[str, Any] = {
         "controller_server": {
-            "ros__parameters": {
-                "controller_frequency": 20.0,
-                "enable_stamped_cmd_vel": True,
-                "FollowPath": {
-                    "desired_linear_vel": lim.max_vel_x,
-                    "rotate_to_heading_angular_vel": lim.max_vel_theta,
-                },
-            }
+            "ros__parameters": controller_server_params,
         },
         "behavior_server": {
             "ros__parameters": {

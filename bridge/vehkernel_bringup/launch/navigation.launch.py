@@ -25,6 +25,7 @@ def _nav2_setup(context, *_args, **_kwargs):
     loc_override = LaunchConfiguration("localization").perform(context)
     mode_override = LaunchConfiguration("mode").perform(context)
     map_override = LaunchConfiguration("map").perform(context)
+    controller = LaunchConfiguration("controller").perform(context)
     user_params = LaunchConfiguration("params_file").perform(context)
     use_sim_time_str = LaunchConfiguration("use_sim_time").perform(context)
     autostart_str = LaunchConfiguration("autostart").perform(context)
@@ -38,6 +39,7 @@ def _nav2_setup(context, *_args, **_kwargs):
     )
     merged_params = build_merged_nav2_params_file(
         profile,
+        controller=controller,
         user_params_file=user_params,
         use_sim_time=use_sim_time,
     )
@@ -70,6 +72,11 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("localization", default_value="", description="Override localization backend"),
         DeclareLaunchArgument("mode", default_value="", description="Override localization mode"),
         DeclareLaunchArgument("map", default_value="", description="Override map name or YAML path"),
+        DeclareLaunchArgument(
+            "controller",
+            default_value="rpp",
+            description="Nav2 path controller preset (rpp or mppi)",
+        ),
         DeclareLaunchArgument("params_file", default_value="", description="Optional user Nav2 YAML overrides"),
         DeclareLaunchArgument(
             "localization_params_file",

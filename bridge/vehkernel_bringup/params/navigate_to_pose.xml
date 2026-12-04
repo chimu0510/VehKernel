@@ -1,6 +1,9 @@
 <!--
   SPDX-License-Identifier: GPL-3.0-or-later
-  Navigate-to-pose behavior tree with 1 Hz replanning and polygon-aware recovery.
+  Navigate-to-pose behavior tree with distance-paced replanning and polygon-aware recovery.
+  Replans on goal start, after every recovery, and every 2.0 m traveled via DistanceController
+  (avoiding IsPathValid vs SmacPlannerHybrid 1-cell rounding loops in tight 90 cm corridors and
+  avoiding silent mid-drive global_costmap clears that erase live LiDAR obstacles).
   Replaces Nav2's blind +90 deg Spin recovery with vehkernel_nav_behaviors::EscapeObstacle
   so asymmetric differential-drive chassis rotate or arc away from grazing walls into open space.
 -->
@@ -10,15 +13,9 @@
       <PipelineSequence name="NavigateWithReplanning">
         <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
         <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
-        <RateController hz="1.0">
-          <RecoveryNode number_of_retries="1" name="ComputePathToPose">
-            <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
-            <Sequence>
-              <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
-              <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
-            </Sequence>
-          </RecoveryNode>
-        </RateController>
+        <DistanceController distance="2.0" global_frame="map" robot_base_frame="base_link">
+          <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+        </DistanceController>
         <RecoveryNode number_of_retries="1" name="FollowPath">
           <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
           <Sequence>
@@ -27,25 +24,19 @@
           </Sequence>
         </RecoveryNode>
       </PipelineSequence>
-      <Sequence>
-        <Fallback>
-          <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
-          <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
-        </Fallback>
-        <ReactiveFallback name="RecoveryFallback">
-          <GoalUpdated/>
-          <RoundRobin name="RecoveryActions">
-            <Sequence name="ClearingActions">
-              <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
-              <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
-            </Sequence>
-            <Spin server_name="escape_obstacle" spin_dist="0.60" time_allowance="8.0" error_code_id="{escape_obstacle_error_code}"/>
-            <DriveOnHeading dist_to_travel="0.25" speed="0.20" time_allowance="5.0" error_code_id="{drive_on_heading_error_code}"/>
-            <BackUp backup_dist="0.20" backup_speed="0.15" error_code_id="{backup_code_id}"/>
-            <Wait wait_duration="2.0"/>
-          </RoundRobin>
-        </ReactiveFallback>
-      </Sequence>
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearingActions">
+            <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </Sequence>
+          <Spin server_name="escape_obstacle" spin_dist="0.60" time_allowance="8.0" error_code_id="{escape_obstacle_error_code}"/>
+          <DriveOnHeading dist_to_travel="0.25" speed="0.20" time_allowance="5.0" error_code_id="{drive_on_heading_error_code}"/>
+          <BackUp backup_dist="0.20" backup_speed="0.15" error_code_id="{backup_code_id}"/>
+          <Wait wait_duration="2.0"/>
+        </RoundRobin>
+      </ReactiveFallback>
     </RecoveryNode>
   </BehaviorTree>
 </root>
