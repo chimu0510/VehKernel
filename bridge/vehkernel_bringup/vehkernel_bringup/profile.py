@@ -26,7 +26,7 @@ ALL_SENSOR_CLASSES = IMPLEMENTED_SENSOR_CLASSES | RESERVED_SENSOR_CLASSES
 SENSOR_ROLES = frozenset({"slam", "localization", "obstacle"})
 INTERFACE_KINDS = frozenset({"serial", "usb", "network"})
 DEFAULT_NAV2_CONTROLLER = "rpp"
-SUPPORTED_NAV2_CONTROLLERS = frozenset({"rpp", "mppi"})
+SUPPORTED_NAV2_CONTROLLERS = frozenset({"rpp", "mppi", "lqr"})
 
 _PROFILE_TOP_KEYS = frozenset({"name", "footprint", "limits", "localization", "sensor"})
 _FOOTPRINT_KEYS = frozenset({"radius", "polygon", "base_height"})
@@ -844,6 +844,136 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return merged
 
 
+def _voxel_z_bounds(base_height: float) -> tuple[float, float]:
+    # base_link sits at z = 0 in odom/map, so the floor is at z = -base_height.
+    # Start the 3D obstacle band 10 cm above the floor (z_resolution = 0.05 m, mark_threshold = 1
+    # requires >= 2 occupied vertical voxels, i.e. obstacles reaching >= 15 cm above the floor)
+    # and cap depth marking at 2.0 m so suspension pitch or depth noise never marks the floor
+    # while low obstacles (~20 cm stools/boxes) are still reliably detected.
+    voxel_min_z = round(-base_height + 0.10, 3)
+    voxel_max_z = round(voxel_min_z + 0.80, 3)
+    return voxel_min_z, voxel_max_z
+
+
+def _format_polygon(points: list[tuple[float, float]] | tuple[tuple[float, float], ...]) -> str:
+    pts_str = ", ".join(f"[{x:g}, {y:g}]" for x, y in points)
+    return f"[{pts_str}]"
+
+
+def _expand_polygon(
+    polygon: tuple[tuple[float, float], ...],
+    *,
+    front: float,
+    rear: float,
+    side: float,
+) -> str:
+    """Expand a base_link footprint polygon outward along +x (front), -x (rear), and +/-y (sides)."""
+    xs = [x for x, _ in polygon]
+    ys = [y for _, y in polygon]
+    cx = 0.5 * (min(xs) + max(xs))
+    cy = 0.5 * (min(ys) + max(ys))
+    expanded: list[tuple[float, float]] = []
+    for x, y in polygon:
+        if x > cx:
+            nx = round(x + front, 6)
+        elif x < cx:
+            nx = round(x - rear, 6)
+        else:
+            nx = round(x, 6)
+        if y > cy:
+            ny = round(y + side, 6)
+        elif y < cy:
+            ny = round(y - side, 6)
+        else:
+            ny = round(y, 6)
+        expanded.append((nx, ny))
+    return _format_polygon(expanded)
+
+
+def _build_lqr_collision_monitor_params(profile: VehicleProfile) -> dict[str, Any]:
+    """Build nav2_collision_monitor polygon/circle and sensor source params for controller='lqr'."""
+    if profile.footprint.polygon is not None:
+        stop_zone: dict[str, Any] = {
+            "type": "polygon",
+            "points": _expand_polygon(profile.footprint.polygon, front=0.02, rear=0.02, side=0.02),
+            "action_type": "stop",
+            "min_points": 4,
+            "visualize": True,
+            "enabled": True,
+        }
+        slowdown_zone: dict[str, Any] = {
+            "type": "polygon",
+            "points": _expand_polygon(profile.footprint.polygon, front=0.25, rear=0.08, side=0.08),
+            "action_type": "slowdown",
+            "slowdown_ratio": 0.4,
+            "min_points": 4,
+            "visualize": True,
+            "enabled": True,
+        }
+    else:
+        assert profile.footprint.radius is not None
+        radius = profile.footprint.radius
+        stop_zone = {
+            "type": "circle",
+            "radius": round(radius + 0.02, 6),
+            "action_type": "stop",
+            "min_points": 4,
+            "visualize": True,
+            "enabled": True,
+        }
+        slowdown_zone = {
+            "type": "circle",
+            "radius": round(radius + 0.20, 6),
+            "action_type": "slowdown",
+            "slowdown_ratio": 0.4,
+            "min_points": 4,
+            "visualize": True,
+            "enabled": True,
+        }
+
+    voxel_min_z, voxel_max_z = _voxel_z_bounds(profile.footprint.base_height)
+    source_names: list[str] = []
+    sources: dict[str, Any] = {}
+    for sensor in profile.sensors:
+        if "obstacle" not in sensor.roles:
+            continue
+        s_class = sensor.descriptor.sensor_class
+        if s_class == "lidar_2d":
+            source_names.append(sensor.name)
+            sources[sensor.name] = {
+                "type": "scan",
+                "topic": f"/{sensor.name}/scan",
+                "enabled": True,
+            }
+        elif s_class in ("depth_camera", "lidar_3d", "radar"):
+            source_names.append(sensor.name)
+            sources[sensor.name] = {
+                "type": "pointcloud",
+                "topic": f"/{sensor.name}/points",
+                "min_height": voxel_min_z,
+                "max_height": voxel_max_z,
+                "enabled": True,
+            }
+
+    cm_params: dict[str, Any] = {
+        "polygons": ["FootprintStop", "FootprintSlowdown"],
+        "FootprintStop": stop_zone,
+        "FootprintSlowdown": slowdown_zone,
+    }
+    if source_names:
+        cm_params["observation_sources"] = source_names
+        cm_params.update(sources)
+    else:
+        # rcl_yaml_param_parser rejects an untyped empty list []; keep the base scan source disabled.
+        cm_params["observation_sources"] = ["scan"]
+        cm_params["scan"] = {
+            "type": "scan",
+            "topic": "scan",
+            "enabled": False,
+        }
+    return cm_params
+
+
 def _build_observation_layers(
     sensors: tuple[SensorSpec, ...],
     base_height: float,
@@ -853,13 +983,7 @@ def _build_observation_layers(
     voxel_sources: dict[str, Any] = {}
     voxel_names: list[str] = []
 
-    # base_link sits at z = 0 in odom/map, so the floor is at z = -base_height.
-    # Start the 3D voxel band 10 cm above the floor (z_resolution = 0.05 m, mark_threshold = 1
-    # requires >= 2 occupied vertical voxels, i.e. obstacles reaching >= 15 cm above the floor)
-    # and cap depth marking at 2.0 m so suspension pitch or depth noise never marks the floor
-    # while low obstacles (~20 cm stools/boxes) are still reliably detected.
-    voxel_min_z = round(-base_height + 0.10, 3)
-    voxel_max_z = round(voxel_min_z + 0.80, 3)
+    voxel_min_z, voxel_max_z = _voxel_z_bounds(base_height)
 
     for sensor in sensors:
         if "obstacle" not in sensor.roles:
@@ -929,17 +1053,17 @@ def generate_nav2_overlay(
     """Generate the Nav2 parameter overlay dictionary from a validated profile."""
     ctrl = normalize_nav2_controller(controller)
     if profile.footprint.polygon is not None:
-        pts_str = ", ".join(f"[{x:g}, {y:g}]" for x, y in profile.footprint.polygon)
+        polygon_str = _format_polygon(profile.footprint.polygon)
         # FootprintCollisionChecker evaluates the full polygon boundary against
         # >= INSCRIBED_INFLATED_OBSTACLE (253). Keeping inflation_layer enabled on
         # local_costmap paints 253 out to inscribed_radius around every lethal cell,
         # which double-counts inscribed_radius on every edge of the polygon (inflating
         # effective width by +2 * inscribed_radius) and stalls RPP / recovery behaviors
-        # in corridors wider than the robot. Keep local inflation disabled on the 2.5 cm
-        # local_costmap: use 0.0 padding for RPP and 0.025 m (1 cell) safety margin for
-        # MPPI so its binary CostCritic never cuts inside corners down to 0 cm clearance.
+        # in corridors wider than the vehicle. Keep local inflation disabled on the 2.5 cm
+        # local_costmap: use 0.0 padding for RPP and LQR and 0.025 m (1 cell) safety margin
+        # for MPPI so its binary CostCritic never cuts inside corners down to 0 cm clearance.
         local_footprint_params: dict[str, Any] = {
-            "footprint": f"[{pts_str}]",
+            "footprint": polygon_str,
             "footprint_padding": 0.025 if ctrl == "mppi" else 0.0,
             "inflation_layer": {"enabled": False},
         }
@@ -949,7 +1073,7 @@ def generate_nav2_overlay(
         # to offset Bresenham edge rasterization and 5 cm static-map quantization so 90 cm
         # corridors stay passable while local_costmap (2.5 cm) keeps zero-padded checks.
         global_footprint_params: dict[str, Any] = {
-            "footprint": f"[{pts_str}]",
+            "footprint": polygon_str,
             "footprint_padding": -0.04,
         }
     else:
@@ -989,6 +1113,21 @@ def generate_nav2_overlay(
                 "CostCritic": {
                     "consider_footprint": is_polygon,
                 },
+            },
+        }
+    elif ctrl == "lqr":
+        controller_server_params = {
+            "controller_frequency": 20.0,
+            "enable_stamped_cmd_vel": True,
+            "FollowPath": {
+                "vx_max": lim.max_vel_x,
+                "vx_min": lim.min_vel_x,
+                "wz_max": lim.max_vel_theta,
+                "ax_max": lim.acc_lim_x,
+                "ax_min": lim.decel_lim_x,
+                "az_max": lim.acc_lim_theta,
+                "rotate_to_heading_angular_vel": lim.max_vel_theta,
+                "max_angular_accel": lim.acc_lim_theta,
             },
         }
     else:
@@ -1032,11 +1171,14 @@ def generate_nav2_overlay(
             }
         },
     }
+    collision_monitor_params: dict[str, Any] = {}
+    if ctrl == "lqr":
+        collision_monitor_params.update(_build_lqr_collision_monitor_params(profile))
     if is_rtabmap:
+        collision_monitor_params["odom_frame_id"] = "icp_odom"
+    if collision_monitor_params:
         overlay["collision_monitor"] = {
-            "ros__parameters": {
-                "odom_frame_id": "icp_odom",
-            }
+            "ros__parameters": collision_monitor_params,
         }
 
     if user_overrides:

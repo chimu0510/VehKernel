@@ -534,4 +534,119 @@ interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 230400 }
     assert overlay["collision_monitor"]["ros__parameters"]["odom_frame_id"] == "icp_odom"
     assert overlay["global_costmap"]["global_costmap"]["ros__parameters"]["voxel_layer"] == {"enabled": False}
 
+    # Combining rtabmap + controller="lqr" preserves odom_frame_id alongside LQR safety zones.
+    lqr_overlay = generate_nav2_overlay(
+        load_profile(p_file, sensors_dir=s_dir, localization_dir=l_dir),
+        controller="lqr",
+    )
+    lqr_cm = lqr_overlay["collision_monitor"]["ros__parameters"]
+    assert lqr_cm["odom_frame_id"] == "icp_odom"
+    assert lqr_cm["polygons"] == ["FootprintStop", "FootprintSlowdown"]
+    assert lqr_cm["observation_sources"] == ["front_lidar"]
+
+
+def test_lqr_overlay_configures_limits_and_collision_monitor(tmp_path: Path) -> None:
+    s_dir, l_dir = _seed_descriptors(tmp_path)
+    poly_file = _write(
+        tmp_path / "lqr_poly.toml",
+        _base_profile_text(
+            loc='backend = "slam_toolbox"\nmode = "mapping"\nmap = ""',
+            extra="""
+[[sensor]]
+name = "front_lidar"
+model = "lslidar-n10p"
+roles = ["slam", "obstacle"]
+pose = { xyz = [0.15, 0.0, 0.12], rpy_deg = [0.0, 0.0, 0.0] }
+interface = { kind = "serial", device = "/dev/vk-front_lidar", baud = 230400 }
+
+[[sensor]]
+name = "front_cam"
+model = "orbbec-astra-s"
+roles = ["obstacle"]
+pose = { xyz = [0.18, 0.0, 0.2], rpy_deg = [0.0, 0.0, 0.0] }
+interface = { kind = "usb", serial = "ABC123" }
+
+[[sensor]]
+name = "loc_only_lidar"
+model = "lslidar-n10p"
+roles = ["localization"]
+pose = { xyz = [-0.1, 0.0, 0.12], rpy_deg = [0.0, 0.0, 180.0] }
+interface = { kind = "serial", device = "/dev/vk-loc_lidar", baud = 230400 }
+""",
+        ),
+    )
+    poly_profile = load_profile(poly_file, sensors_dir=s_dir, localization_dir=l_dir)
+
+    # RPP and MPPI leave collision_monitor untouched on non-rtabmap profiles.
+    assert "collision_monitor" not in generate_nav2_overlay(poly_profile, controller="rpp")
+    assert "collision_monitor" not in generate_nav2_overlay(poly_profile, controller="mppi")
+
+    lqr_overlay = generate_nav2_overlay(poly_profile, controller="lqr")
+    lqr_cs = lqr_overlay["controller_server"]["ros__parameters"]
+    assert lqr_cs["controller_frequency"] == 20.0
+    assert lqr_cs["enable_stamped_cmd_vel"] is True
+    lqr_fp = lqr_cs["FollowPath"]
+    assert lqr_fp["vx_max"] == pytest.approx(0.6)
+    assert lqr_fp["vx_min"] == pytest.approx(-0.3)
+    assert lqr_fp["wz_max"] == pytest.approx(1.8)
+    assert lqr_fp["ax_max"] == pytest.approx(1.2)
+    assert lqr_fp["ax_min"] == pytest.approx(-1.2)
+    assert lqr_fp["az_max"] == pytest.approx(2.5)
+    assert lqr_fp["rotate_to_heading_angular_vel"] == pytest.approx(1.8)
+    assert lqr_fp["max_angular_accel"] == pytest.approx(2.5)
+    assert "desired_linear_vel" not in lqr_fp
+    assert "CostCritic" not in lqr_fp
+
+    local_p = lqr_overlay["local_costmap"]["local_costmap"]["ros__parameters"]
+    assert local_p["footprint_padding"] == pytest.approx(0.0)
+
+    cm = lqr_overlay["collision_monitor"]["ros__parameters"]
+    assert cm["polygons"] == ["FootprintStop", "FootprintSlowdown"]
+    assert cm["FootprintStop"] == {
+        "type": "polygon",
+        "points": "[[0.22, 0.17], [0.22, -0.17], [-0.22, -0.17], [-0.22, 0.17]]",
+        "action_type": "stop",
+        "min_points": 4,
+        "visualize": True,
+        "enabled": True,
+    }
+    assert cm["FootprintSlowdown"] == {
+        "type": "polygon",
+        "points": "[[0.45, 0.23], [0.45, -0.23], [-0.28, -0.23], [-0.28, 0.23]]",
+        "action_type": "slowdown",
+        "slowdown_ratio": 0.4,
+        "min_points": 4,
+        "visualize": True,
+        "enabled": True,
+    }
+    assert cm["observation_sources"] == ["front_lidar", "front_cam"]
+    assert cm["front_lidar"] == {"type": "scan", "topic": "/front_lidar/scan", "enabled": True}
+    assert cm["front_cam"] == {
+        "type": "pointcloud",
+        "topic": "/front_cam/points",
+        "min_height": 0.04,
+        "max_height": 0.84,
+        "enabled": True,
+    }
+    assert "loc_only_lidar" not in cm
+
+    # Circular zero-sensor SITL profile uses circle zones and disabled default scan source.
+    sitl_profile = load_profile(_SITL_PROFILE)
+    sitl_lqr = generate_nav2_overlay(sitl_profile, controller="lqr")
+    sitl_cm = sitl_lqr["collision_monitor"]["ros__parameters"]
+    assert sitl_cm["polygons"] == ["FootprintStop", "FootprintSlowdown"]
+    assert sitl_cm["FootprintStop"]["type"] == "circle"
+    assert sitl_cm["FootprintStop"]["radius"] == pytest.approx(0.20)
+    assert sitl_cm["FootprintStop"]["action_type"] == "stop"
+    assert sitl_cm["FootprintStop"]["enabled"] is True
+    assert "points" not in sitl_cm["FootprintStop"]
+    assert sitl_cm["FootprintSlowdown"]["type"] == "circle"
+    assert sitl_cm["FootprintSlowdown"]["radius"] == pytest.approx(0.38)
+    assert sitl_cm["FootprintSlowdown"]["action_type"] == "slowdown"
+    assert sitl_cm["FootprintSlowdown"]["slowdown_ratio"] == pytest.approx(0.4)
+    assert sitl_cm["FootprintSlowdown"]["enabled"] is True
+    assert "points" not in sitl_cm["FootprintSlowdown"]
+    assert sitl_cm["observation_sources"] == ["scan"]
+    assert sitl_cm["scan"]["enabled"] is False
+
 

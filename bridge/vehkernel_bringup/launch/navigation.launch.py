@@ -75,7 +75,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "controller",
             default_value="rpp",
-            description="Nav2 path controller preset (rpp or mppi)",
+            description="Nav2 path controller preset (rpp, mppi, or lqr)",
         ),
         DeclareLaunchArgument("params_file", default_value="", description="Optional user Nav2 YAML overrides"),
         DeclareLaunchArgument(
