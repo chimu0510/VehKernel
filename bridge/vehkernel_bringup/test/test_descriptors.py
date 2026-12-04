@@ -753,7 +753,7 @@ def test_nav2_base_transform_tolerances() -> None:
     assert lqr_follow["q_lateral"] == 14.0
     assert lqr_follow["q_heading"] == 5.0
     assert lqr_follow["r_angular"] == 1.0
-    assert lqr_follow["gain_schedule_ref_speed"] == 0.50
+    assert lqr_follow["gain_schedule_ref_speed"] == 0.25
     assert lqr_follow["v_min_lqr"] == 0.12
     assert lqr_follow["min_approach_linear_velocity"] == 0.10
     assert lqr_follow["max_lateral_accel"] == 0.30
