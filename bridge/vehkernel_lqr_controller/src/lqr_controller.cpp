@@ -210,17 +210,40 @@ void LqrController::configure(
     bool use_collision_detection = use_collision_detection_;
     load_bool("use_collision_detection", use_collision_detection);
 
+    bool use_dynamic_speed_regulation = use_dynamic_speed_regulation_;
+    load_bool("use_dynamic_speed_regulation", use_dynamic_speed_regulation);
+
+    auto load_non_negative_double = [&](std::string_view suffix, double& target) {
+        load_double(suffix, target);
+        if (!std::isfinite(target) || target < 0.0) {
+            throw std::runtime_error{
+                "LqrController: " + std::string{suffix} + " must be finite and non-negative"};
+        }
+    };
+
     double collision_check_horizon_s = collision_check_horizon_s_;
-    load_double("collision_check_horizon_s", collision_check_horizon_s);
-    if (!std::isfinite(collision_check_horizon_s) || collision_check_horizon_s < 0.0) {
-        throw std::runtime_error{"LqrController: collision_check_horizon_s must be finite and non-negative"};
-    }
+    load_non_negative_double("collision_check_horizon_s", collision_check_horizon_s);
+
+    double obstacle_probe_horizon_s = obstacle_probe_horizon_s_;
+    load_non_negative_double("obstacle_probe_horizon_s", obstacle_probe_horizon_s);
 
     double collision_check_dt = collision_check_dt_;
     load_double("collision_check_dt", collision_check_dt);
     if (!std::isfinite(collision_check_dt) || collision_check_dt <= 0.0) {
         throw std::runtime_error{"LqrController: collision_check_dt must be finite and positive"};
     }
+
+    double braking_lag_time_s = braking_lag_time_s_;
+    load_non_negative_double("braking_lag_time_s", braking_lag_time_s);
+
+    double braking_cell_margin_m = braking_cell_margin_m_;
+    load_non_negative_double("braking_cell_margin_m", braking_cell_margin_m);
+
+    double min_regulated_linear_vel = min_regulated_linear_vel_;
+    load_non_negative_double("min_regulated_linear_vel", min_regulated_linear_vel);
+
+    double obstacle_stop_grace_s = obstacle_stop_grace_s_;
+    load_non_negative_double("obstacle_stop_grace_s", obstacle_stop_grace_s);
 
     {
         std::scoped_lock lock(mutex_);
@@ -231,11 +254,18 @@ void LqrController::configure(
         transform_tolerance_ = tf_tolerance;
         publish_debug_ = publish_debug;
         use_collision_detection_ = use_collision_detection;
+        use_dynamic_speed_regulation_ = use_dynamic_speed_regulation;
         collision_check_horizon_s_ = collision_check_horizon_s;
+        obstacle_probe_horizon_s_ = obstacle_probe_horizon_s;
         collision_check_dt_ = collision_check_dt;
+        braking_lag_time_s_ = braking_lag_time_s;
+        braking_cell_margin_m_ = braking_cell_margin_m;
+        min_regulated_linear_vel_ = min_regulated_linear_vel;
+        obstacle_stop_grace_s_ = obstacle_stop_grace_s;
         speed_limit_active_ = false;
         speed_limit_value_ = 0.0;
         speed_limit_percentage_ = false;
+        obstacle_hold_active_ = false;
     }
 
     debug_pub_ = node->create_publisher<std_msgs::msg::Float64MultiArray>(
@@ -279,6 +309,7 @@ void LqrController::cleanup()
     speed_limit_value_ = 0.0;
     speed_limit_percentage_ = false;
     has_last_compute_time_ = false;
+    obstacle_hold_active_ = false;
     debug_pub_.reset();
     clock_.reset();
 }
@@ -296,6 +327,7 @@ void LqrController::deactivate()
         std::scoped_lock lock(mutex_);
         core_.reset_command_state();
         has_last_compute_time_ = false;
+        obstacle_hold_active_ = false;
     }
     if (debug_pub_) {
         debug_pub_->on_deactivate();
@@ -307,6 +339,7 @@ void LqrController::reset()
     std::scoped_lock lock(mutex_);
     core_.reset();
     has_last_compute_time_ = false;
+    obstacle_hold_active_ = false;
 }
 
 void LqrController::setPlan(const nav_msgs::msg::Path& path)
@@ -378,9 +411,11 @@ void LqrController::setPlan(const nav_msgs::msg::Path& path)
     std::scoped_lock lock(mutex_);
     if (!core_.set_path(poses)) {
         plan_frame_.clear();
+        obstacle_hold_active_ = false;
         throw nav2_core::InvalidPath{"LqrController could not segment path"};
     }
     plan_frame_ = std::move(tracking_frame);
+    obstacle_hold_active_ = false;
 }
 
 geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
@@ -429,52 +464,135 @@ geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
     LqrStepResult step{};
     bool should_publish_debug = false;
     bool check_collision = false;
+    bool use_dynamic_reg = false;
     double check_horizon_s = 0.0;
+    double probe_horizon_s = 0.90;
     double check_dt = 0.05;
+    double braking_lag_s = 0.50;
+    double braking_cell_margin = 0.025;
+    double min_reg_vel = 0.05;
+    double stop_grace_s = 1.2;
+    double decel_mag = 1.0;
+    rclcpp::Time now_time{0, 0, RCL_ROS_TIME};
+    bool has_now = false;
+    LqrStepResult nominal_preview{};
     {
         std::scoped_lock lock(mutex_);
         if (!core_.has_path()) {
             throw nav2_core::InvalidPath{"LqrController has no active path"};
         }
         if (clock_) {
-            const rclcpp::Time now = clock_->now();
+            now_time = clock_->now();
+            has_now = true;
             if (has_last_compute_time_) {
-                const double elapsed = (now - last_compute_time_).seconds();
+                const double elapsed = (now_time - last_compute_time_).seconds();
                 if (elapsed > kCommandStateIdleResetSec || elapsed < 0.0) {
                     core_.reset_command_state();
+                    obstacle_hold_active_ = false;
                 }
             }
-            last_compute_time_ = now;
+            last_compute_time_ = now_time;
             has_last_compute_time_ = true;
         }
-        step = core_.compute_command(current_pose, current_velocity);
         should_publish_debug = publish_debug_;
         check_collision = use_collision_detection_;
+        use_dynamic_reg = use_dynamic_speed_regulation_;
         check_horizon_s = collision_check_horizon_s_;
+        probe_horizon_s = obstacle_probe_horizon_s_;
         check_dt = collision_check_dt_;
+        braking_lag_s = braking_lag_time_s_;
+        braking_cell_margin = braking_cell_margin_m_;
+        min_reg_vel = min_regulated_linear_vel_;
+        stop_grace_s = obstacle_stop_grace_s_;
+        decel_mag = std::abs(core_.config().ax_min);
+
+        if (check_collision && use_dynamic_reg) {
+            // Stage 1: Compute nominal pre-slew command without mutating state.
+            nominal_preview = core_.preview_nominal_command(current_pose, current_velocity);
+        } else {
+            step = core_.compute_command(current_pose, current_velocity);
+        }
     }
 
-    if (!step.valid) {
-        throw nav2_core::NoValidControl{"LqrController core failed to compute a valid command"};
-    }
-
-    if (check_collision &&
-        !is_command_collision_free(
-            pose, step.command.linear_x, step.command.angular_z, tf_tolerance, check_horizon_s, check_dt)) {
+    auto abort_for_collision = [&](const char* reason) -> void {
         {
             std::scoped_lock lock(mutex_);
             core_.reset_command_state();
+            obstacle_hold_active_ = false;
         }
         if (clock_) {
             RCLCPP_WARN_THROTTLE(
                 logger_,
                 *clock_,
                 500,
-                "LqrController: predicted collision along commanded trajectory (vx=%.3f m/s, wz=%.3f rad/s)",
-                step.command.linear_x,
-                step.command.angular_z);
+                "%s (vx=%.3f m/s, wz=%.3f rad/s)",
+                reason,
+                step.valid ? step.command.linear_x : nominal_preview.command.linear_x,
+                step.valid ? step.command.angular_z : nominal_preview.command.angular_z);
         }
-        throw nav2_core::NoValidControl{"LqrController: predicted collision along commanded trajectory"};
+        throw nav2_core::NoValidControl{reason};
+    };
+
+    if (check_collision && use_dynamic_reg) {
+        if (!nominal_preview.valid) {
+            throw nav2_core::NoValidControl{"LqrController core failed to compute a valid nominal command"};
+        }
+
+        // Stage 2: Directional rollout probe for escape or distance-to-collision braking cap.
+        const ObstacleProbeResult probe = evaluate_obstacle_regulation(
+            pose,
+            nominal_preview.command.linear_x,
+            nominal_preview.command.angular_z,
+            decel_mag,
+            tf_tolerance,
+            check_horizon_s,
+            probe_horizon_s,
+            check_dt,
+            braking_lag_s,
+            braking_cell_margin,
+            min_reg_vel);
+
+        if (!probe.allow) {
+            abort_for_collision("LqrController: predicted collision along nominal trajectory");
+        }
+
+        // Stage 3: Apply braking cap / obstacle-hold inside LqrControllerCore and commit state.
+        {
+            std::scoped_lock lock(mutex_);
+            if (probe.regulation.hold_stop && has_now) {
+                if (!obstacle_hold_active_) {
+                    obstacle_hold_active_ = true;
+                    obstacle_hold_start_time_ = now_time;
+                } else if ((now_time - obstacle_hold_start_time_).seconds() > stop_grace_s) {
+                    obstacle_hold_active_ = false;
+                    core_.reset_command_state();
+                    throw nav2_core::NoValidControl{"LqrController: obstacle hold grace timeout exceeded"};
+                }
+            } else {
+                obstacle_hold_active_ = false;
+            }
+            step = core_.compute_command(current_pose, current_velocity, probe.regulation);
+        }
+
+        if (!step.valid) {
+            throw nav2_core::NoValidControl{"LqrController core failed to compute a valid regulated command"};
+        }
+
+        // Stage 4: Mandatory post-regulation hard collision check on actual emitted (v_cmd, w_cmd).
+        if (!is_command_collision_free(
+                pose, step.command.linear_x, step.command.angular_z, tf_tolerance, check_horizon_s, check_dt)) {
+            abort_for_collision("LqrController: predicted collision along regulated trajectory");
+        }
+    } else {
+        if (!step.valid) {
+            throw nav2_core::NoValidControl{"LqrController core failed to compute a valid command"};
+        }
+
+        if (check_collision &&
+            !is_command_collision_free(
+                pose, step.command.linear_x, step.command.angular_z, tf_tolerance, check_horizon_s, check_dt)) {
+            abort_for_collision("LqrController: predicted collision along commanded trajectory");
+        }
     }
 
     if (should_publish_debug && debug_pub_ && debug_pub_->is_activated()) {
@@ -593,6 +711,144 @@ bool LqrController::is_command_collision_free(
     return exited_collision;
 }
 
+LqrController::ObstacleProbeResult LqrController::evaluate_obstacle_regulation(
+    const geometry_msgs::msg::PoseStamped& pose,
+    double nominal_linear_x,
+    double nominal_angular_z,
+    double decel_mag,
+    double tf_tolerance,
+    double hard_horizon_s,
+    double probe_horizon_s,
+    double step_dt,
+    double braking_lag_time_s,
+    double braking_cell_margin_m,
+    double min_regulated_linear_vel) const
+{
+    ObstacleProbeResult out{};
+    if (!costmap_ros_ || step_dt <= 0.0) {
+        return out;
+    }
+    if (std::abs(nominal_linear_x) < 1e-4 && std::abs(nominal_angular_z) < 1e-4) {
+        return out;
+    }
+
+    const std::string costmap_frame = costmap_ros_->getGlobalFrameID();
+    geometry_msgs::msg::PoseStamped local_pose_msg = pose;
+    if (!costmap_frame.empty() && !pose.header.frame_id.empty() && pose.header.frame_id != costmap_frame) {
+        geometry_msgs::msg::TransformStamped tf_stamped;
+        if (!lookup_frame_transform(
+                tf_, costmap_frame, pose.header.frame_id, pose.header.stamp, tf_tolerance, tf_stamped)) {
+            return out;
+        }
+        tf2::doTransform(pose, local_pose_msg, tf_stamped);
+    }
+
+    nav2_costmap_2d::Costmap2D* const costmap = costmap_ros_->getCostmap();
+    if (costmap == nullptr) {
+        return out;
+    }
+
+    const auto footprint = costmap_ros_->getRobotFootprint();
+    const bool use_radius = costmap_ros_->getUseRadius();
+    const Pose2D start_pose = to_pose2d(local_pose_msg.pose);
+
+    std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> costmap_lock(*(costmap->getMutex()));
+    nav2_costmap_2d::FootprintCollisionChecker<nav2_costmap_2d::Costmap2D*> checker(costmap);
+
+    auto is_colliding = [&](const Pose2D& candidate) -> bool {
+        unsigned int mx = 0;
+        unsigned int my = 0;
+        if (!costmap->worldToMap(candidate.x, candidate.y, mx, my)) {
+            return false;
+        }
+        const double cost = checker.footprintCostAtPose(candidate.x, candidate.y, candidate.theta, footprint);
+        if (cost == static_cast<double>(nav2_costmap_2d::LETHAL_OBSTACLE)) {
+            return true;
+        }
+        return use_radius && cost == static_cast<double>(nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
+    };
+
+    const bool colliding_now = is_colliding(start_pose);
+    if (colliding_now) {
+        // Grazing an obstacle: preserve v3 escape-safe behavior and bypass slowdown if exiting.
+        const double lin_travel = std::abs(nominal_linear_x) * hard_horizon_s;
+        const double ang_travel = std::abs(nominal_angular_z) * hard_horizon_s;
+        double scale = 1.0;
+        if (lin_travel > 1e-4 && lin_travel < kEscapeProbeMinLinearM) {
+            scale = std::max(scale, kEscapeProbeMinLinearM / lin_travel);
+        } else if (lin_travel <= 1e-4 && ang_travel > 1e-4 && ang_travel < kEscapeProbeMinAngularRad) {
+            scale = std::max(scale, kEscapeProbeMinAngularRad / ang_travel);
+        }
+
+        const double probe_dt = (hard_horizon_s * scale) / static_cast<double>(kEscapeProbeSteps);
+        Pose2D sim = start_pose;
+        bool exited_collision = false;
+        for (int i = 0; i < kEscapeProbeSteps; ++i) {
+            sim = step_unicycle(sim, nominal_linear_x, nominal_angular_z, probe_dt);
+            const bool hit = is_colliding(sim);
+            if (!hit) {
+                exited_collision = true;
+            } else if (exited_collision) {
+                out.allow = false;
+                return out;
+            }
+        }
+        out.allow = exited_collision;
+        return out;
+    }
+
+    // Pure in-place spin: linear braking does not apply; check short horizon and abort immediately on hit.
+    const double v_abs = std::abs(nominal_linear_x);
+    if (v_abs < 1e-4) {
+        if (hard_horizon_s <= 0.0) {
+            return out;
+        }
+        const int steps = std::max(1, static_cast<int>(std::ceil(hard_horizon_s / step_dt)));
+        const double dt = hard_horizon_s / static_cast<double>(steps);
+        Pose2D sim = start_pose;
+        for (int i = 0; i < steps; ++i) {
+            sim = step_unicycle(sim, 0.0, nominal_angular_z, dt);
+            if (is_colliding(sim)) {
+                out.allow = false;
+                return out;
+            }
+        }
+        return out;
+    }
+
+    // Translating motion: adaptive rollout horizon covering stopping distance + lag margin.
+    const double d_margin = braking_cell_margin_m + (v_abs * braking_lag_time_s);
+    const double safe_decel = std::max(decel_mag, 1e-3);
+    const double d_stop = ((v_abs * v_abs) / (2.0 * safe_decel)) + d_margin;
+    const double adaptive_horizon = std::max(probe_horizon_s, (d_stop / std::max(v_abs, 0.1)) + 0.10);
+    if (adaptive_horizon <= 0.0) {
+        return out;
+    }
+
+    const int steps = std::max(1, static_cast<int>(std::ceil(adaptive_horizon / step_dt)));
+    const double dt = adaptive_horizon / static_cast<double>(steps);
+    Pose2D sim = start_pose;
+    for (int i = 0; i < steps; ++i) {
+        sim = step_unicycle(sim, nominal_linear_x, nominal_angular_z, dt);
+        if (is_colliding(sim)) {
+            const double d_col = static_cast<double>(i) * v_abs * dt;
+            const double d_avail = std::max(0.0, d_col - d_margin);
+            const double v_cap = std::sqrt(2.0 * safe_decel * d_avail);
+            out.regulation.has_speed_cap = true;
+            if (d_avail <= 0.0 || v_cap < min_regulated_linear_vel) {
+                out.regulation.max_speed = 0.0;
+                out.regulation.hold_stop = true;
+            } else {
+                out.regulation.max_speed = v_cap;
+                out.regulation.hold_stop = false;
+            }
+            return out;
+        }
+    }
+
+    return out;
+}
+
 void LqrController::setSpeedLimit(const double& speed_limit, const bool& percentage)
 {
     std::scoped_lock lock(mutex_);
@@ -662,8 +918,14 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
     double candidate_tf_tolerance = transform_tolerance_;
     bool candidate_publish_debug = publish_debug_;
     bool candidate_use_collision_detection = use_collision_detection_;
+    bool candidate_use_dynamic_speed_regulation = use_dynamic_speed_regulation_;
     double candidate_collision_horizon = collision_check_horizon_s_;
+    double candidate_obstacle_probe_horizon = obstacle_probe_horizon_s_;
     double candidate_collision_dt = collision_check_dt_;
+    double candidate_braking_lag_time = braking_lag_time_s_;
+    double candidate_braking_cell_margin = braking_cell_margin_m_;
+    double candidate_min_regulated_vel = min_regulated_linear_vel_;
+    double candidate_obstacle_stop_grace = obstacle_stop_grace_s_;
     bool core_changed = false;
 
     const std::string prefix = plugin_name_ + ".";
@@ -902,11 +1164,27 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
                 return result;
             }
             candidate_use_collision_detection = param.as_bool();
+        } else if (suffix == "use_dynamic_speed_regulation") {
+            if (type != rclcpp::ParameterType::PARAMETER_BOOL) {
+                result.successful = false;
+                result.reason = full_name + " must be a bool";
+                return result;
+            }
+            candidate_use_dynamic_speed_regulation = param.as_bool();
         } else if (suffix == "collision_check_horizon_s") {
             if (!read_double_param(candidate_collision_horizon)) {
                 return result;
             }
             if (!std::isfinite(candidate_collision_horizon) || candidate_collision_horizon < 0.0) {
+                result.successful = false;
+                result.reason = full_name + " must be finite and non-negative";
+                return result;
+            }
+        } else if (suffix == "obstacle_probe_horizon_s") {
+            if (!read_double_param(candidate_obstacle_probe_horizon)) {
+                return result;
+            }
+            if (!std::isfinite(candidate_obstacle_probe_horizon) || candidate_obstacle_probe_horizon < 0.0) {
                 result.successful = false;
                 result.reason = full_name + " must be finite and non-negative";
                 return result;
@@ -918,6 +1196,42 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
             if (!std::isfinite(candidate_collision_dt) || candidate_collision_dt <= 0.0) {
                 result.successful = false;
                 result.reason = full_name + " must be finite and positive";
+                return result;
+            }
+        } else if (suffix == "braking_lag_time_s") {
+            if (!read_double_param(candidate_braking_lag_time)) {
+                return result;
+            }
+            if (!std::isfinite(candidate_braking_lag_time) || candidate_braking_lag_time < 0.0) {
+                result.successful = false;
+                result.reason = full_name + " must be finite and non-negative";
+                return result;
+            }
+        } else if (suffix == "braking_cell_margin_m") {
+            if (!read_double_param(candidate_braking_cell_margin)) {
+                return result;
+            }
+            if (!std::isfinite(candidate_braking_cell_margin) || candidate_braking_cell_margin < 0.0) {
+                result.successful = false;
+                result.reason = full_name + " must be finite and non-negative";
+                return result;
+            }
+        } else if (suffix == "min_regulated_linear_vel") {
+            if (!read_double_param(candidate_min_regulated_vel)) {
+                return result;
+            }
+            if (!std::isfinite(candidate_min_regulated_vel) || candidate_min_regulated_vel < 0.0) {
+                result.successful = false;
+                result.reason = full_name + " must be finite and non-negative";
+                return result;
+            }
+        } else if (suffix == "obstacle_stop_grace_s") {
+            if (!read_double_param(candidate_obstacle_stop_grace)) {
+                return result;
+            }
+            if (!std::isfinite(candidate_obstacle_stop_grace) || candidate_obstacle_stop_grace < 0.0) {
+                result.successful = false;
+                result.reason = full_name + " must be finite and non-negative";
                 return result;
             }
         }
@@ -945,8 +1259,17 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
     transform_tolerance_ = candidate_tf_tolerance;
     publish_debug_ = candidate_publish_debug;
     use_collision_detection_ = candidate_use_collision_detection;
+    use_dynamic_speed_regulation_ = candidate_use_dynamic_speed_regulation;
     collision_check_horizon_s_ = candidate_collision_horizon;
+    obstacle_probe_horizon_s_ = candidate_obstacle_probe_horizon;
     collision_check_dt_ = candidate_collision_dt;
+    braking_lag_time_s_ = candidate_braking_lag_time;
+    braking_cell_margin_m_ = candidate_braking_cell_margin;
+    min_regulated_linear_vel_ = candidate_min_regulated_vel;
+    obstacle_stop_grace_s_ = candidate_obstacle_stop_grace;
+    if (!use_dynamic_speed_regulation_ || !use_collision_detection_) {
+        obstacle_hold_active_ = false;
+    }
     return result;
 }
 

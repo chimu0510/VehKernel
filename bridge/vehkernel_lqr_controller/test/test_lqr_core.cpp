@@ -1063,5 +1063,161 @@ TEST(LqrControllerCoreTest, YawRateLagGuardPreventsSCurveInflectionOvershoot)
     EXPECT_LT(max_abs_ey, 0.05);
 }
 
+TEST(LqrControllerCoreTest, DynamicSpeedCapAppliesBeforeSlewAndRecoversCleanly)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.40;
+    cfg.ax_max = 0.80;
+    cfg.ax_min = -0.80;
+    cfg.yaw_rate_lag_threshold = 0.0;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 5.0, 0.05, false);
+    ASSERT_TRUE(controller.set_path(path));
+
+    // Seed cruise at 0.40 m/s.
+    LqrStepResult res = controller.compute_command(Pose2D{0.5, 0.0, 0.0}, Velocity2D{0.40, 0.0});
+    ASSERT_TRUE(res.valid);
+    EXPECT_NEAR(res.command.linear_x, 0.40, 1e-6);
+
+    // Apply obstacle speed cap of 0.14 m/s: must slew down by |ax_min| * dt = 0.04 m/s per tick.
+    const LqrObstacleRegulation cap{.has_speed_cap = true, .max_speed = 0.14, .hold_stop = false};
+    res = controller.compute_command(Pose2D{0.52, 0.0, 0.0}, Velocity2D{0.40, 0.0}, cap);
+    ASSERT_TRUE(res.valid);
+    EXPECT_NEAR(res.command.linear_x, 0.36, 1e-6);
+
+    for (int i = 0; i < 8; ++i) {
+        res = controller.compute_command(Pose2D{0.55 + (0.01 * i), 0.0, 0.0}, Velocity2D{0.10, 0.0}, cap);
+        ASSERT_TRUE(res.valid);
+    }
+    EXPECT_NEAR(res.command.linear_x, 0.14, 1e-6);
+
+    // Lift cap: even if measured odom velocity is still 0.05 m/s (stiction), last_cmd_ slews up
+    // cleanly at ax_max * dt = 0.04 m/s per tick without v0-style deadlock.
+    res = controller.compute_command(Pose2D{0.70, 0.0, 0.0}, Velocity2D{0.05, 0.0});
+    ASSERT_TRUE(res.valid);
+    EXPECT_NEAR(res.command.linear_x, 0.18, 1e-6);
+}
+
+TEST(LqrControllerCoreTest, ObstacleHoldZeroesAngularTargetDespiteLargeLateralOffset)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.35;
+    cfg.wz_max = 1.00;
+    cfg.ax_min = -0.60;
+    cfg.az_max = 1.20;
+    cfg.enable_angular_slew_limit = true;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 5.0, 0.05, false);
+    ASSERT_TRUE(controller.set_path(path));
+
+    // Pose has significant lateral offset (e_y = 0.15 m) and heading error (0.20 rad),
+    // which would normally induce large w_fb != 0.
+    const Pose2D offset_pose{1.0, 0.15, 0.20};
+    const LqrStepResult nominal = controller.preview_nominal_command(offset_pose, Velocity2D{0.25, 0.30});
+    ASSERT_TRUE(nominal.valid);
+    EXPECT_GT(std::abs(nominal.command.angular_z), 0.15);
+
+    const LqrObstacleRegulation hold{.has_speed_cap = true, .max_speed = 0.0, .hold_stop = true};
+    LqrStepResult res{};
+    for (int i = 0; i < 15; ++i) {
+        res = controller.compute_command(offset_pose, Velocity2D{0.25, 0.30}, hold);
+        ASSERT_TRUE(res.valid);
+    }
+    EXPECT_NEAR(res.command.linear_x, 0.0, 1e-6);
+    EXPECT_NEAR(res.command.angular_z, 0.0, 1e-6);
+    EXPECT_NEAR(res.debug.w_ff, 0.0, 1e-6);
+    EXPECT_NEAR(res.debug.w_fb, 0.0, 1e-6);
+}
+
+TEST(LqrControllerCoreTest, PreviewNominalCommandDoesNotMutateControllerState)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.ax_max = 0.80;
+    cfg.cusp_tolerance = 0.10;
+
+    auto make_cusp_path = []() {
+        auto seg1 = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 1.0, 0.05, false);
+        auto seg2 = make_straight_path(Pose2D{1.0, 0.0, 0.0}, 1.0, 0.05, true);
+        seg1.insert(seg1.end(), seg2.begin() + 1, seg2.end());
+        return seg1;
+    };
+
+    LqrControllerCore baseline;
+    LqrControllerCore with_previews;
+    ASSERT_TRUE(baseline.configure(cfg));
+    ASSERT_TRUE(with_previews.configure(cfg));
+    const auto path = make_cusp_path();
+    ASSERT_TRUE(baseline.set_path(path));
+    ASSERT_TRUE(with_previews.set_path(path));
+
+    // Advance near cusp, then preview multiple times at different poses (including past cusp).
+    const Pose2D p1{0.40, 0.05, 0.05};
+    const Velocity2D v1{0.20, 0.0};
+    const LqrStepResult b1 = baseline.compute_command(p1, v1);
+
+    const LqrStepResult pre_cruise = with_previews.preview_nominal_command(Pose2D{0.50, 0.0, 0.0}, Velocity2D{0.50, 0.0});
+    EXPECT_TRUE(pre_cruise.valid);
+    EXPECT_GT(pre_cruise.command.linear_x, 0.25);
+
+    const LqrStepResult pre_cusp = with_previews.preview_nominal_command(Pose2D{0.98, 0.0, 0.0}, Velocity2D{0.50, 0.0});
+    EXPECT_TRUE(pre_cusp.valid);
+    EXPECT_NEAR(pre_cusp.command.linear_x, 0.0, 1e-6);
+    EXPECT_EQ(with_previews.active_segment_index(), 0u);
+
+    const LqrStepResult w1 = with_previews.compute_command(p1, v1);
+    EXPECT_NEAR(w1.command.linear_x, b1.command.linear_x, 1e-9);
+    EXPECT_NEAR(w1.command.angular_z, b1.command.angular_z, 1e-9);
+    EXPECT_EQ(with_previews.active_segment_index(), baseline.active_segment_index());
+}
+
+TEST(LqrControllerCoreTest, BrakingEnvelopeCurvaturePreviewDeceleratesSmoothlyBeforeTurn)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.wz_max = 1.00;
+    cfg.ax_max = 0.80;
+    cfg.ax_min = -0.80;
+    cfg.max_lateral_accel = 0.30;
+    cfg.min_turning_radius = 0.30;
+    cfg.curvature_wz_fraction = 0.65;
+    cfg.curvature_preview_dist = 0.45;
+    cfg.prediction_horizon_s = 0.0;
+    cfg.yaw_rate_lag_threshold = 0.0;
+    cfg.curvature_window = 3;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    // 2.0 m straight followed by a tight R = 0.30 m left turn (kappa = 3.333/m, v_corner ~ 0.195 m/s).
+    const auto straight = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 2.0, 0.05, false);
+    const auto arc = make_arc_path(straight.back(), 0.30, 1.57, 0.05, false, true);
+    std::vector<Pose2D> path = straight;
+    path.insert(path.end(), arc.begin() + 1, arc.end());
+    ASSERT_TRUE(controller.set_path(path));
+
+    // Far from corner (ds ~ 1.4 m): braking envelope allows full vx_max = 0.50 m/s.
+    const LqrStepResult far_preview =
+        controller.preview_nominal_command(Pose2D{0.60, 0.0, 0.0}, Velocity2D{0.50, 0.0});
+    ASSERT_TRUE(far_preview.valid);
+    EXPECT_NEAR(far_preview.command.linear_x, 0.50, 1e-3);
+
+    // Entering braking envelope right before the corner (x = 1.98 m, ds = 0.02..0.15 m to full
+    // corner curvature): speed tapers smoothly below vx_max without premature clamping far away.
+    const LqrStepResult near_preview =
+        controller.preview_nominal_command(Pose2D{1.98, 0.0, 0.0}, Velocity2D{0.50, 0.0});
+    ASSERT_TRUE(near_preview.valid);
+    EXPECT_LT(near_preview.command.linear_x, 0.48);
+    EXPECT_GT(near_preview.command.linear_x, 0.18);
+}
+
 }  // namespace
 }  // namespace vehkernel_lqr_controller

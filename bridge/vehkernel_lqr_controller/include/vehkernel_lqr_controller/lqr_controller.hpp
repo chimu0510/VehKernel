@@ -51,6 +51,11 @@ public:
     void reset() override;
 
 private:
+    struct ObstacleProbeResult {
+        bool allow{true};
+        LqrObstacleRegulation regulation{};
+    };
+
     [[nodiscard]] LqrConfig apply_speed_limit(const LqrConfig& base) const noexcept;
 
     [[nodiscard]] bool is_command_collision_free(
@@ -60,6 +65,19 @@ private:
         double tf_tolerance,
         double horizon_s,
         double step_dt) const;
+
+    [[nodiscard]] ObstacleProbeResult evaluate_obstacle_regulation(
+        const geometry_msgs::msg::PoseStamped& pose,
+        double nominal_linear_x,
+        double nominal_angular_z,
+        double decel_mag,
+        double tf_tolerance,
+        double hard_horizon_s,
+        double probe_horizon_s,
+        double step_dt,
+        double braking_lag_time_s,
+        double braking_cell_margin_m,
+        double min_regulated_linear_vel) const;
 
     rcl_interfaces::msg::SetParametersResult dynamic_parameters_callback(
         const std::vector<rclcpp::Parameter>& parameters);
@@ -80,8 +98,14 @@ private:
     double transform_tolerance_{0.25};
     bool publish_debug_{true};
     bool use_collision_detection_{true};
+    bool use_dynamic_speed_regulation_{true};
     double collision_check_horizon_s_{0.50};
+    double obstacle_probe_horizon_s_{0.90};
     double collision_check_dt_{0.05};
+    double braking_lag_time_s_{0.50};
+    double braking_cell_margin_m_{0.025};
+    double min_regulated_linear_vel_{0.05};
+    double obstacle_stop_grace_s_{1.2};
 
     bool speed_limit_active_{false};
     double speed_limit_value_{0.0};
@@ -90,6 +114,8 @@ private:
     rclcpp::Clock::SharedPtr clock_;
     rclcpp::Time last_compute_time_{0, 0, RCL_ROS_TIME};
     bool has_last_compute_time_{false};
+    rclcpp::Time obstacle_hold_start_time_{0, 0, RCL_ROS_TIME};
+    bool obstacle_hold_active_{false};
 };
 
 }  // namespace vehkernel_lqr_controller

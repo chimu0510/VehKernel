@@ -166,6 +166,13 @@ struct LqrStepResult {
     bool valid{false};
 };
 
+// Optional obstacle speed-regulation override passed into LqrControllerCore::compute_command().
+struct LqrObstacleRegulation {
+    bool has_speed_cap{false};
+    double max_speed{0.0};  // Non-negative speed ceiling (m/s) applied before slew_clamp_linear().
+    bool hold_stop{false};  // When true, forces v_target = 0.0 and w_target = 0.0 (slewed).
+};
+
 // Wrap an angle in radians to [-pi, pi].
 [[nodiscard]] double wrap_angle(double angle) noexcept;
 
@@ -266,14 +273,36 @@ public:
 
     [[nodiscard]] bool has_path() const noexcept { return !segments_.empty(); }
     [[nodiscard]] std::size_t segment_count() const noexcept { return segments_.size(); }
-    [[nodiscard]] std::size_t active_segment_index() const noexcept { return active_segment_index_; }
+    [[nodiscard]] std::size_t active_segment_index() const noexcept { return state_.active_segment_index; }
     [[nodiscard]] const std::vector<PathSegment>& segments() const noexcept { return segments_; }
+
+    // Compute nominal pre-slew command without mutating tracking or command state.
+    [[nodiscard]] LqrStepResult preview_nominal_command(
+        const Pose2D& current_pose,
+        const Velocity2D& current_velocity) const noexcept;
 
     [[nodiscard]] LqrStepResult compute_command(
         const Pose2D& current_pose,
-        const Velocity2D& current_velocity) noexcept;
+        const Velocity2D& current_velocity,
+        const LqrObstacleRegulation& regulation = LqrObstacleRegulation{}) noexcept;
 
 private:
+    struct TrackingState {
+        std::size_t active_segment_index{0};
+        std::size_t active_point_index{0};
+        bool has_projection{false};
+        bool cusp_stopping{false};
+        bool goal_xy_reached{false};
+        bool path_heading_aligning{false};
+    };
+
+    [[nodiscard]] LqrStepResult evaluate_step(
+        const Pose2D& current_pose,
+        const Velocity2D& current_velocity,
+        TrackingState& state,
+        bool commit_state,
+        const LqrObstacleRegulation& regulation) const noexcept;
+
     void reset_tracking_state() noexcept;
 
     LqrConfig config_{};
@@ -281,12 +310,7 @@ private:
     bool configured_{false};
 
     std::vector<PathSegment> segments_{};
-    std::size_t active_segment_index_{0};
-    std::size_t active_point_index_{0};
-    bool has_projection_{false};
-    bool cusp_stopping_{false};
-    bool goal_xy_reached_{false};
-    bool path_heading_aligning_{false};
+    TrackingState state_{};
     Velocity2D last_cmd_{};
     bool has_last_cmd_{false};
 };
