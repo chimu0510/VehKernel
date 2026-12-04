@@ -43,9 +43,9 @@ Afterwards:
 ## User Stories
 
 1. As a control engineer, I want a deterministic LQR path-tracking plugin (`controller:=lqr`) separated from obstacle-cost heuristics, so that I can model the vehicle plant, tune $Q$/$R$ weights predictably, and verify stability analytically and in SITL.
-2. As a vehicle operator, I want `RotationShimController` to align the vehicle heading in place whenever the startup angle error is large, so that the LQR controller never operates in its $v \to 0$ uncontrollable region.
+2. As a vehicle operator, I want built-in direction-aware in-place heading alignment whenever the startup or cusp angle error is large, so that the LQR controller never operates in its $v \to 0$ uncontrollable region or spins 180° on reverse starts.
 3. As a vehicle operator, I want the LQR controller to follow Reeds-Shepp forward and reverse segments through cusps cleanly without diverging on reverse or spinning 180° at direction switches.
-4. As a vehicle operator, I want an independent `nav2_collision_monitor` layer to slow and stop the vehicle on live 2D LiDAR and depth obstacles, handing blocked situations cleanly to `NavigateRecovery` (`EscapeObstacle` / replanning), so that decoupling safety from LQR never compromises physical safety.
+4. As a vehicle operator, I want directional `local_costmap` rollout and 4-stage escape-safe dynamic speed regulation to slow and halt the vehicle on live 2D LiDAR and depth obstacles, handing persistent blocks cleanly to `NavigateRecovery` (`EscapeObstacle` / replanning) without locking out reverse escape motions.
 5. As a control engineer, I want live tracking diagnostics ($e_y$, $e_\theta$, $\kappa_{\text{ref}}$, $v_{\text{cmd}}$, $\omega_{\text{ff}}$, $\omega_{\text{fb}}$) published during navigation, so that I can measure lateral RMS error, overshoot, and settling time in SITL and on hardware.
 6. As a developer, I want the LQR math and path-segmentation core to live in a ROS2-free C++20 static library tested by GoogleTest, mirroring `vehkernel_nav_behaviors`, so that control-law invariants run fast in CI.
 
@@ -108,10 +108,10 @@ Longitudinal speed $v_{\text{cmd}}$ is computed deterministically from four inde
   - `include/vehkernel_lqr_controller/lqr_controller.hpp` and `src/lqr_controller.cpp`: thin `nav2_core::Controller` plugin (`vehkernel_lqr_controller::LqrController`) exported via `controller_plugin.xml`.
   - `test/test_lqr_core.cpp`: GoogleTest unit suite covering math, gain scheduling, reverse stability, cusp segmentation, and kinematic closed-loop tracking.
 - **Bringup preset & profile wiring** (`bridge/vehkernel_bringup/`):
-  - Add `params/controllers/lqr.yaml` (`controller_frequency: 20.0`, `RotationShimController` wrapping `vehkernel_lqr_controller::LqrController`, and `collision_monitor` polygon config).
-  - Extend `SUPPORTED_NAV2_CONTROLLERS` in `vehkernel_bringup/profile.py` to `{"rpp", "mppi", "lqr"}`; overlay `limits` into `RotationShimController` / `LqrController` and inject the vehicle polygon + observation sources into `collision_monitor` when `ctrl == "lqr"`.
-  - Add `<exec_depend>nav2_rotation_shim_controller</exec_depend>` and `<exec_depend>vehkernel_lqr_controller</exec_depend>` to `bridge/vehkernel_bringup/package.xml`.
-  - Update `docs/adr/0029-vehicle-profile-and-pluggable-navigation.md` with the selectable controller preset contract (`rpp`, `mppi`, `lqr`) and independent safety-filter layering.
+  - Add `params/controllers/lqr.yaml` (`controller_frequency: 20.0`, `vehkernel_lqr_controller::LqrController`, and directional `local_costmap` speed-regulation defaults; `collision_monitor` stays disabled).
+  - Extend `SUPPORTED_NAV2_CONTROLLERS` in `vehkernel_bringup/profile.py` to `{"rpp", "mppi", "lqr"}`; overlay `limits` into `LqrController` when `ctrl == "lqr"`.
+  - Add `<exec_depend>vehkernel_lqr_controller</exec_depend>` to `bridge/vehkernel_bringup/package.xml`.
+  - Update `docs/adr/0029-vehicle-profile-and-pluggable-navigation.md` with the selectable controller preset contract (`rpp`, `mppi`, `lqr`).
 
 ### 6. Diagnostics and system identification
 
@@ -129,14 +129,14 @@ Longitudinal speed $v_{\text{cmd}}$ is computed deterministically from four inde
     - Reverse segment ($v < 0$): lateral step ($e_y = 0.10\text{ m}$) converges stably, proving reverse sign-flip correctness.
     - Forward-to-reverse cusp maneuver: decelerates cleanly at cusp, switches segment, and reaches final pose.
 - **Seam B: bringup preset & overlay tests (L1, pytest, zero ROS2).**
-  - `generate_nav2_overlay(profile, controller="lqr")` maps vehicle limits into `LqrController` / `RotationShimController` and enables `collision_monitor` with the exact vehicle polygon and sensor topics.
+  - `generate_nav2_overlay(profile, controller="lqr")` maps vehicle limits into `LqrController` and keeps `local_costmap` `inflation_layer` disabled for polygon footprints.
   - `build_merged_nav2_params_file(profile, controller="lqr")` emits valid alias-free YAML with zero leftover RPP/MPPI keys.
 - **Seam C: SITL + Bridge + Nav2 closed-loop integration (L3/L5, `vk-jazzy-nav2`).**
   - `controller_server` configures and activates cleanly with `controller:=lqr` on both `sitl` and `wheeltec-4wd-diff` profiles.
-  - Closed-loop `NavigateToPose` in SITL reaches goals within `xy_goal_tolerance` with lateral tracking RMS $< 0.03\text{ m}$, zero oscillation at goal, and confirmed `RotationShimController` engagement on a 120° rear-facing goal.
-  - Injected obstacle in `collision_monitor` halts `/cmd_vel` to zero within 2 control cycles (`<= 100 ms`).
+  - Closed-loop `NavigateToPose` in SITL reaches goals within `xy_goal_tolerance` with lateral tracking RMS $< 0.03\text{ m}$, zero oscillation at goal, and confirmed built-in in-place alignment on a 180° Reeds-Shepp turnaround.
+  - Injected obstacle in `local_costmap` regulates speed smoothly and halts `/cmd_vel` before collision.
 - **Seam D: hardware check on C50C V1.1 + Raspberry Pi 5 (L4, manual, `ready-for-human`).**
-  - Side-by-side benchmark of `controller:=rpp`, `controller:=mppi`, and `controller:=lqr` on a real narrow-corridor course (e.g., 90 cm doorway round-trip): compare lateral RMS error, minimum physical LiDAR clearance, completion time, CPU usage, and `collision_monitor` stop + `EscapeObstacle` recovery on a placed obstacle.
+  - Side-by-side benchmark of `controller:=rpp`, `controller:=mppi`, and `controller:=lqr` on a real narrow-corridor course (e.g., 90 cm doorway round-trip): compare lateral RMS error, minimum physical LiDAR clearance, completion time, CPU usage, and directional `local_costmap` halt/yield + `EscapeObstacle` recovery on a placed obstacle.
 
 ## Out of Scope
 
@@ -147,6 +147,5 @@ Longitudinal speed $v_{\text{cmd}}$ is computed deterministically from four inde
 
 ## Further Notes
 
-- **Dependency check**: `ros-jazzy-nav2-rotation-shim-controller` and `ros-jazzy-nav2-collision-monitor` are part of the standard `nav2_bringup` package set on ROS2 Jazzy; verify installation on both `vk-jazzy-nav2` and the Raspberry Pi 5 before implementing the bringup ticket.
 - **Comparison with `GracefulController`**: before finalizing the 2-state vs. 3-state LQR plant model, running a quick baseline with Nav2's built-in `GracefulController` can serve as an optional reference point for deterministic closed-loop tracking on the same hardware.
-- **Why `collision_monitor` instead of costmap checks inside LQR**: keeping `LqrController` free of costmap coupling guarantees that any tuning change to $Q$, $R$, or speed profile affects only tracking dynamics, while safety margins are audited and tuned independently in `collision_monitor`.
+- **Why directional `local_costmap` rollout in the adapter instead of `nav2_collision_monitor`**: `nav2_collision_monitor` checks `t = 0.0` first and sits downstream of `behavior_server`, locking out even safe reverse LQR segments and `EscapeObstacle` after a grazing contact. Placing directional rollout and 4-stage speed regulation in the ROS2 adapter keeps `LqrControllerCore` pure and costmap-free while permitting escape motions that exit collision.
