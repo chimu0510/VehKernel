@@ -31,6 +31,7 @@
 | [Vehicle calibration](guide/calibration.md) | Guided L0–L3 calibration (`vk_calibrate`), dependency locking, Floor/Bench motor ID, `COM_ARM_CHECK`, and L3 sensor extrinsics |
 | [Sensor verification](guide/sensor-verification.md) | Live calibration preview (`vk_verify --web`/`--cli`), six-stage extrinsic/odometry verification SOP, pass thresholds, and report export |
 | [Autonomous navigation](guide/navigation.md) | Vehicle profiles, sensor descriptors, `vk_setup.py --with-navigation`, mapping, localization, and Nav2 |
+| [LQR path controller](guide/lqr-controller.md) | Control formulation, parameter reference, C50C field-tuning progression (v0–v3), tuning workflow, and optimization roadmap |
 | [Driving the wheels](guide/driving.md) | Safety conditions, arming, motor bring-up, driving, odometry, remote control |
 | [Link monitor](guide/link-monitor.md) | Live view, checks, attitude, parameters, recording a log |
 | [Local display](guide/local-display.md) | Status bar, pages, user key, local menu, display protection |
@@ -75,7 +76,7 @@ Maintainer and AI coding agent workflow documents live under [`agents/`](agents/
 | `app/` | Entry points: firmware image and SITL executable |
 | `boards/` | Board definitions and board defconfigs |
 | `bootloader/` | The Vehkernel bootloader |
-| `bridge/` | ROS2 packages for the companion computer (ADR-0027, ADR-0029, ADR-0030): `vehkernel_msgs`, `vehkernel_bridge`, `vehkernel_nav_behaviors`, `vehkernel_bringup`, and `vehkernel_calibrate` |
+| `bridge/` | ROS2 packages for the companion computer (ADR-0027, ADR-0029, ADR-0030): `vehkernel_msgs`, `vehkernel_bridge`, `vehkernel_lqr_controller`, `vehkernel_nav_behaviors`, `vehkernel_bringup`, and `vehkernel_calibrate` |
 | `cmake/` | Toolchain, Kconfig integration, generator invocation and the layering rules |
 | `core/` | Bus, work queues, parameter runtime and the types shared by modules and Links |
 | `docs/` | This documentation |

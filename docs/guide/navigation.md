@@ -22,6 +22,10 @@ Vehkernel runs Nav2, localization, and sensor drivers on the companion computer 
 
 Keep `[limits]` in the vehicle profile below the speed the MCU reaches at `MOT_OUT_MAX` (default `0.3` on `wheeltec-4wd-diff.toml`). If Nav2 plans faster than the MCU's output cap, the controller sees less motion than commanded and overshoots turns or triggers oscillation recoveries.
 
+### Selectable path controllers (`rpp`, `mppi`, `lqr`)
+
+Pass `controller:=rpp` (default), `controller:=mppi`, or `controller:=lqr` to `navigation.launch.py`. For the deterministic gain-scheduled LQR path controller's mathematical formulation, parameter reference, and field-tuning notes, see the [LQR path controller guide](lqr-controller.md).
+
 ## Setup
 
 ### Companion computer (Ubuntu 24.04)
