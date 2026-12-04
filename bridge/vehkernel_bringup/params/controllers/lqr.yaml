@@ -48,8 +48,8 @@ controller_server:
       use_dynamic_speed_regulation: true
       collision_check_horizon_s: 0.50
       collision_check_dt: 0.05
-      obstacle_probe_horizon_s: 0.90
-      braking_lag_time_s: 0.50
+      obstacle_probe_horizon_s: 0.55
+      braking_lag_time_s: 0.20
       braking_cell_margin_m: 0.025
       min_regulated_linear_vel: 0.05
       obstacle_stop_grace_s: 1.2

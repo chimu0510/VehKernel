@@ -773,8 +773,8 @@ def test_nav2_base_transform_tolerances() -> None:
     assert lqr_follow["use_dynamic_speed_regulation"] is True
     assert lqr_follow["collision_check_horizon_s"] == 0.50
     assert lqr_follow["collision_check_dt"] == 0.05
-    assert lqr_follow["obstacle_probe_horizon_s"] == 0.90
-    assert lqr_follow["braking_lag_time_s"] == 0.50
+    assert lqr_follow["obstacle_probe_horizon_s"] == 0.55
+    assert lqr_follow["braking_lag_time_s"] == 0.20
     assert lqr_follow["braking_cell_margin_m"] == 0.025
     assert lqr_follow["min_regulated_linear_vel"] == 0.05
     assert lqr_follow["obstacle_stop_grace_s"] == 1.2

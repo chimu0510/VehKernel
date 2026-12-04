@@ -70,6 +70,7 @@ private:
         const geometry_msgs::msg::PoseStamped& pose,
         double nominal_linear_x,
         double nominal_angular_z,
+        double actual_linear_x,
         double decel_mag,
         double tf_tolerance,
         double hard_horizon_s,
@@ -100,9 +101,9 @@ private:
     bool use_collision_detection_{true};
     bool use_dynamic_speed_regulation_{true};
     double collision_check_horizon_s_{0.50};
-    double obstacle_probe_horizon_s_{0.90};
+    double obstacle_probe_horizon_s_{0.55};
     double collision_check_dt_{0.05};
-    double braking_lag_time_s_{0.50};
+    double braking_lag_time_s_{0.20};
     double braking_cell_margin_m_{0.025};
     double min_regulated_linear_vel_{0.05};
     double obstacle_stop_grace_s_{1.2};

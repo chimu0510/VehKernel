@@ -22,6 +22,7 @@ constexpr double kInPlaceDeadbandHighRad = 0.05;
 constexpr double kGoalOvershootMarginM = 0.02;
 constexpr double kGoalApproachMarginRatio = 0.35;
 constexpr double kYawRateLagDecaySpan = 0.65;
+constexpr double kHoldStopZeroAngularVelMps = 0.05;
 
 [[nodiscard]] bool is_valid_config(const LqrConfig& config) noexcept
 {
@@ -105,6 +106,19 @@ constexpr double kYawRateLagDecaySpan = 0.65;
     const double max_delta = std::abs(config.az_max) * config.control_dt;
     const double slewed = std::clamp(target_w, prev_w - max_delta, prev_w + max_delta);
     return std::clamp(slewed, -config.wz_max, config.wz_max);
+}
+
+[[nodiscard]] double compute_hold_stop_angular_target(
+    double v_cmd,
+    const Velocity2D& prev_cmd,
+    const LqrConfig& config) noexcept
+{
+    // Preserve turning curvature while still translating above kHoldStopZeroAngularVelMps so curved
+    // forward/reverse braking does not straighten into an obstacle; zero w_target once stopped.
+    if (std::abs(v_cmd) > kHoldStopZeroAngularVelMps && std::abs(prev_cmd.linear_x) > 1e-4) {
+        return std::clamp(prev_cmd.angular_z * (v_cmd / prev_cmd.linear_x), -config.wz_max, config.wz_max);
+    }
+    return 0.0;
 }
 
 [[nodiscard]] double linear_error_scale(double abs_error, double threshold) noexcept
@@ -924,7 +938,8 @@ LqrStepResult LqrControllerCore::evaluate_step(
                 state.path_heading_aligning = false;
                 if (commit_state && regulation.hold_stop) {
                     const double v_cmd = slew_clamp_linear(0.0, prev_cmd.linear_x, config_);
-                    const double w_cmd = slew_clamp_angular(0.0, prev_cmd.angular_z, config_);
+                    const double w_target = compute_hold_stop_angular_target(v_cmd, prev_cmd, config_);
+                    const double w_cmd = slew_clamp_angular(w_target, prev_cmd.angular_z, config_);
                     result.command.linear_x = v_cmd;
                     result.command.angular_z = w_cmd;
                     result.debug.e_y = proj.e_y;
@@ -1017,11 +1032,12 @@ LqrStepResult LqrControllerCore::evaluate_step(
         }
     }
 
-    // Obstacle hold: explicitly zero both linear and angular targets so lateral feedback w_fb
-    // never spins the asymmetric rear overhang in place into the obstacle while yielding.
+    // Obstacle hold: preserve turning curvature while decelerating above kHoldStopZeroAngularVelMps,
+    // then zero w_target once stopped so lateral feedback w_fb never spins the rear overhang in place.
     if (commit_state && regulation.hold_stop && !state.cusp_stopping) {
         const double v_cmd = slew_clamp_linear(0.0, prev_cmd.linear_x, config_);
-        const double w_cmd = slew_clamp_angular(0.0, prev_cmd.angular_z, config_);
+        const double w_target = compute_hold_stop_angular_target(v_cmd, prev_cmd, config_);
+        const double w_cmd = slew_clamp_angular(w_target, prev_cmd.angular_z, config_);
 
         result.command.linear_x = v_cmd;
         result.command.angular_z = w_cmd;

@@ -1262,5 +1262,60 @@ TEST(LqrControllerCoreTest, GoalOvershootPullBackRespectsObstacleHold)
     EXPECT_NEAR(res.command.angular_z, 0.0, 1e-6);
 }
 
+TEST(LqrControllerCoreTest, ObstacleHoldPreservesCurvatureWhileBrakingAndZeroesWhenStopped)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.vx_min = -0.30;
+    cfg.wz_max = 1.50;
+    cfg.ax_max = 0.80;
+    cfg.ax_min = -0.80;
+    cfg.enable_angular_slew_limit = false;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    // Curved reverse path with large lateral offset so w_fb would normally be non-zero.
+    const auto rev_arc = make_arc_path(Pose2D{0.0, 0.0, 0.0}, 0.50, 1.0, 0.05, true, true);
+    ASSERT_TRUE(controller.set_path(rev_arc));
+
+    // Seed last_cmd_ with a curved reverse command: v = -0.13 m/s, w = 0.39 rad/s (kappa = -3.0 / m).
+    const Pose2D offset_pose{0.0, 0.15, 0.10};
+    const LqrObstacleRegulation hold{.has_speed_cap = true, .max_speed = 0.0, .hold_stop = true};
+
+    // Tick 1: seeded at v = -0.13, w = 0.39 -> slews v by +0.04 to -0.09 m/s (|v_cmd| > 0.05).
+    // Curvature w / v = 0.39 / -0.13 = -3.0 must be preserved: w_cmd = 0.39 * (-0.09 / -0.13) = 0.27.
+    LqrStepResult res = controller.compute_command(offset_pose, Velocity2D{-0.13, 0.39}, hold);
+    ASSERT_TRUE(res.valid);
+    EXPECT_NEAR(res.command.linear_x, -0.09, 1e-6);
+    EXPECT_NEAR(res.command.angular_z, 0.27, 1e-6);
+
+    // Tick 2: prev_cmd = (-0.09, 0.27) -> slews v by +0.04 to -0.05 m/s (|v_cmd| <= 0.05).
+    // Now w_target must drop to 0.0 to prevent in-place rear-overhang spin.
+    res = controller.compute_command(offset_pose, Velocity2D{-0.09, 0.27}, hold);
+    ASSERT_TRUE(res.valid);
+    EXPECT_NEAR(res.command.linear_x, -0.05, 1e-6);
+    EXPECT_NEAR(res.command.angular_z, 0.0, 1e-6);
+
+    // Forward curve deceleration also preserves curvature while |v_cmd| > 0.05 and zeroes w once stopped.
+    LqrControllerCore fwd_controller;
+    ASSERT_TRUE(fwd_controller.configure(cfg));
+    const auto fwd_arc = make_arc_path(Pose2D{0.0, 0.0, 0.0}, 0.50, 1.0, 0.05, false, true);
+    ASSERT_TRUE(fwd_controller.set_path(fwd_arc));
+
+    res = fwd_controller.compute_command(offset_pose, Velocity2D{0.14, 0.28}, hold);
+    ASSERT_TRUE(res.valid);
+    EXPECT_NEAR(res.command.linear_x, 0.10, 1e-6);
+    EXPECT_NEAR(res.command.angular_z, 0.20, 1e-6);
+
+    for (int i = 0; i < 4; ++i) {
+        res = fwd_controller.compute_command(offset_pose, Velocity2D{0.02, 0.05}, hold);
+        ASSERT_TRUE(res.valid);
+    }
+    EXPECT_NEAR(res.command.linear_x, 0.0, 1e-6);
+    EXPECT_NEAR(res.command.angular_z, 0.0, 1e-6);
+}
+
 }  // namespace
 }  // namespace vehkernel_lqr_controller

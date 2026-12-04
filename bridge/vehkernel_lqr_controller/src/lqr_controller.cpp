@@ -466,9 +466,9 @@ geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
     bool check_collision = false;
     bool use_dynamic_reg = false;
     double check_horizon_s = 0.0;
-    double probe_horizon_s = 0.90;
+    double probe_horizon_s = 0.55;
     double check_dt = 0.05;
-    double braking_lag_s = 0.50;
+    double braking_lag_s = 0.20;
     double braking_cell_margin = 0.025;
     double min_reg_vel = 0.05;
     double stop_grace_s = 1.2;
@@ -543,6 +543,7 @@ geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
             pose,
             nominal_preview.command.linear_x,
             nominal_preview.command.angular_z,
+            current_velocity.linear_x,
             decel_mag,
             tf_tolerance,
             check_horizon_s,
@@ -724,6 +725,7 @@ LqrController::ObstacleProbeResult LqrController::evaluate_obstacle_regulation(
     const geometry_msgs::msg::PoseStamped& pose,
     double nominal_linear_x,
     double nominal_angular_z,
+    double actual_linear_x,
     double decel_mag,
     double tf_tolerance,
     double hard_horizon_s,
@@ -825,14 +827,15 @@ LqrController::ObstacleProbeResult LqrController::evaluate_obstacle_regulation(
         return out;
     }
 
-    // Translating motion: adaptive rollout horizon covering stopping distance + lag margin.
-    const double d_margin = braking_cell_margin_m + (v_abs * braking_lag_time_s);
+    // Translating motion: speed-aware rollout probe and exact quadratic braking law.
     const double safe_decel = std::max(decel_mag, 1e-3);
-    const double d_stop = ((v_abs * v_abs) / (2.0 * safe_decel)) + d_margin;
-    const double adaptive_horizon = std::max(probe_horizon_s, (d_stop / std::max(v_abs, 0.1)) + 0.10);
-    if (adaptive_horizon <= 0.0) {
-        return out;
-    }
+    const double v_actual_abs = std::abs(actual_linear_x);
+    const double v_ref = std::clamp(v_actual_abs, std::min(0.25, v_abs), v_abs);
+    const double d_stop_ref =
+        braking_cell_margin_m + (v_ref * braking_lag_time_s) + ((v_ref * v_ref) / (2.0 * safe_decel));
+    const double d_probe_min = std::max(0.20, v_actual_abs * probe_horizon_s);
+    const double d_probe = std::max(d_probe_min, d_stop_ref + 0.05);
+    const double adaptive_horizon = std::max(step_dt, d_probe / std::max(v_abs, 0.1));
 
     const int steps = std::max(1, static_cast<int>(std::ceil(adaptive_horizon / step_dt)));
     const double dt = adaptive_horizon / static_cast<double>(steps);
@@ -841,10 +844,15 @@ LqrController::ObstacleProbeResult LqrController::evaluate_obstacle_regulation(
         sim = step_unicycle(sim, nominal_linear_x, nominal_angular_z, dt);
         if (is_colliding(sim)) {
             const double d_col = static_cast<double>(i) * v_abs * dt;
-            const double d_avail = std::max(0.0, d_col - d_margin);
-            const double v_cap = std::sqrt(2.0 * safe_decel * d_avail);
+            const double d_net = std::max(0.0, d_col - braking_cell_margin_m);
+            const double v_cap =
+                (d_net <= 0.0)
+                    ? 0.0
+                    : (2.0 * d_net) /
+                          (braking_lag_time_s +
+                           std::sqrt((braking_lag_time_s * braking_lag_time_s) + ((2.0 * d_net) / safe_decel)));
             out.regulation.has_speed_cap = true;
-            if (d_avail <= 0.0 || v_cap < min_regulated_linear_vel) {
+            if (d_net <= 0.0 || v_cap < min_regulated_linear_vel) {
                 out.regulation.max_speed = 0.0;
                 out.regulation.hold_stop = true;
             } else {

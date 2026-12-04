@@ -170,7 +170,7 @@ struct LqrStepResult {
 struct LqrObstacleRegulation {
     bool has_speed_cap{false};
     double max_speed{0.0};  // Non-negative speed ceiling (m/s) applied before slew_clamp_linear().
-    bool hold_stop{false};  // When true, forces v_target = 0.0 and w_target = 0.0 (slewed).
+    bool hold_stop{false};  // When true, slews v_target -> 0.0 (preserving curvature while moving, zeroing w_target once stopped).
 };
 
 // Wrap an angle in radians to [-pi, pi].
