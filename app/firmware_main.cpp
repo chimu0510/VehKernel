@@ -481,6 +481,12 @@ int main()
 #ifdef CONFIG_DRIVER_ICM20948
     start_imu();
 #endif
+#ifdef CONFIG_ESTIMATOR_MAHONY
+    start_estimator();
+#endif
+#ifdef CONFIG_ESTIMATOR_EKF
+    start_ekf_estimator();
+#endif
     start_commander();
 #ifdef CONFIG_RC_USB_GAMEPAD
     // The gamepad's state goes out on manual_control_input (spec 0010).
@@ -499,12 +505,6 @@ int main()
 #endif
 #if defined(CONFIG_FAULT_TEST_ASSERT) || defined(CONFIG_FAULT_TEST_USAGE_FAULT) || defined(CONFIG_FAULT_TEST_STALL)
     start_fault_test();
-#endif
-#ifdef CONFIG_ESTIMATOR_MAHONY
-    start_estimator();
-#endif
-#ifdef CONFIG_ESTIMATOR_EKF
-    start_ekf_estimator();
 #endif
 #ifdef CONFIG_LOCAL_DISPLAY
     start_local_display();
