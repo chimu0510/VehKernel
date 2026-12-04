@@ -24,7 +24,7 @@ Keep `[limits]` in the vehicle profile below the speed the MCU reaches at `MOT_O
 
 ### Selectable path controllers (`rpp`, `mppi`, `lqr`)
 
-Pass `controller:=rpp` (default), `controller:=mppi`, or `controller:=lqr` to `navigation.launch.py`. For the deterministic gain-scheduled LQR path controller's mathematical formulation, parameter reference, and field-tuning notes, see the [LQR path controller guide](lqr-controller.md).
+Pass `controller:=rpp` (default), `controller:=mppi`, or `controller:=lqr` to `navigation.launch.py`. For the deterministic gain-scheduled LQR path controller's mathematical formulation, parameter reference, and field-tuning notes, see the [LQR path controller guide](lqr-controller.md). For C50C MCU inner-loop velocity/yaw-rate tuning and the side-by-side `rpp` / `mppi` / `lqr` hardware benchmark, see [MCU inner-loop tuning](mcu-inner-loop-tuning.md) and [Nav2 controller comparison](controller-comparison.md).
 
 ## Setup
 

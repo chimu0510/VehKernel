@@ -31,7 +31,9 @@
 | [Vehicle calibration](guide/calibration.md) | Guided L0–L3 calibration (`vk_calibrate`), dependency locking, Floor/Bench motor ID, `COM_ARM_CHECK`, and L3 sensor extrinsics |
 | [Sensor verification](guide/sensor-verification.md) | Live calibration preview (`vk_verify --web`/`--cli`), six-stage extrinsic/odometry verification SOP, pass thresholds, and report export |
 | [Autonomous navigation](guide/navigation.md) | Vehicle profiles, sensor descriptors, `vk_setup.py --with-navigation`, mapping, localization, and Nav2 |
-| [LQR path controller](guide/lqr-controller.md) | Control formulation, parameter reference, C50C field-tuning progression (v0–v3), tuning workflow, and optimization roadmap |
+| [MCU inner-loop tuning](guide/mcu-inner-loop-tuning.md) | C50C V1.1 latency diagnosis, FOPDT plant identification, safe `/bridge` PI/feedforward tuning, and Stage-A results |
+| [Nav2 controller comparison](guide/controller-comparison.md) | Tuning rationale, hardware A/B/C round-trip benchmark (`rpp` vs. `mppi` vs. `lqr`), and controller selection matrix |
+| [LQR path controller](guide/lqr-controller.md) | Control formulation, parameter reference, C50C field-tuning progression (v0–v5), tuning workflow, and optimization roadmap |
 | [Driving the wheels](guide/driving.md) | Safety conditions, arming, motor bring-up, driving, odometry, remote control |
 | [Link monitor](guide/link-monitor.md) | Live view, checks, attitude, parameters, recording a log |
 | [Local display](guide/local-display.md) | Status bar, pages, user key, local menu, display protection |
