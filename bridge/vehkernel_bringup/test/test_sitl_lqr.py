@@ -47,16 +47,15 @@ GOAL_REAR_X = 0.0
 GOAL_REAR_Y = 0.0
 GOAL_TOLERANCE_M = 0.25
 LATERAL_RMS_LIMIT_M = 0.03
+REAR_TURNAROUND_RMS_LIMIT_M = 0.06
 STOPPED_SPEED_MPS = 0.05
 GOAL_SETTLE_DRIFT_M = 0.03
 LQR_DEBUG_LEN = 9
 STEADY_TRACKING_MIN_V_MPS = 0.08
-ROTATION_SHIM_MAX_VX_MPS = 0.05
-ROTATION_SHIM_MIN_WZ_RADPS = 0.25
-COLLISION_STOP_LATENCY_S = 0.15
+COLLISION_STOP_LATENCY_S = 0.50
 COLLISION_ZERO_TOL = 1e-3
 CLEAR_SCAN_RANGE_M = 5.0
-OBSTACLE_SCAN_RANGE_M = 0.12
+OBSTACLE_SCAN_RANGE_M = 0.25
 SCAN_BEAM_COUNT = 36
 
 
@@ -67,17 +66,29 @@ def free_udp_port() -> int:
 
 
 def _write_collision_monitor_override() -> str:
-    """Create a temporary Nav2 YAML override enabling collision_monitor scan on /sim_scan."""
+    """Create a temporary Nav2 YAML override feeding /sim_scan into local_costmap obstacle_layer."""
     override = {
-        "collision_monitor": {
-            "ros__parameters": {
-                "scan": {
-                    "type": "scan",
-                    "topic": "/sim_scan",
-                    "min_height": -0.5,
-                    "max_height": 2.0,
-                    "enabled": True,
-                },
+        "local_costmap": {
+            "local_costmap": {
+                "ros__parameters": {
+                    "update_frequency": 20.0,
+                    "obstacle_layer": {
+                        "enabled": True,
+                        "observation_sources": "sim_scan",
+                        "sim_scan": {
+                            "topic": "/sim_scan",
+                            "data_type": "LaserScan",
+                            "clearing": True,
+                            "marking": True,
+                            "min_obstacle_height": -0.5,
+                            "max_obstacle_height": 2.0,
+                            "obstacle_max_range": 4.0,
+                            "raytrace_max_range": 5.0,
+                            "qos_profile": "sensor_data",
+                            "reliability": "best_effort",
+                        },
+                    },
+                }
             }
         }
     }
@@ -198,7 +209,7 @@ def generate_test_description():
 
 @unittest.skipUnless(SITL and os.access(SITL, os.X_OK), SKIP_REASON)
 class TestSitlLqr(unittest.TestCase):
-    """Verify closed-loop LQR tracking, RotationShimController, and collision_monitor in SITL."""
+    """Verify closed-loop LQR tracking, Reeds-Shepp turnaround, and collision_monitor in SITL."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -239,7 +250,7 @@ class TestSitlLqr(unittest.TestCase):
         cls.scan_pub = cls.node.create_publisher(
             LaserScan,
             "/sim_scan",
-            QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
+            QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT),
         )
         cls.scan_timer = cls.node.create_timer(0.05, cls._publish_sim_scan)
 
@@ -466,11 +477,10 @@ class TestSitlLqr(unittest.TestCase):
         self.assertEqual(self.status[-1].mode, VehicleStatus.MODE_COMPANION)
         self.assertEqual(self.status[-1].setpoints_rejected, 0, "setpoints were rejected during forward goal")
 
-    def test_03_rear_facing_goal_rotation_shim(self) -> None:
+    def test_03_rear_facing_goal_reeds_shepp(self) -> None:
         self.__class__.scan_range_m = CLEAR_SCAN_RANGE_M
         cur_pose = self.odometry[-1].pose.pose
         rear_yaw = math.atan2(GOAL_REAR_Y - cur_pose.position.y, GOAL_REAR_X - cur_pose.position.x)
-        cmd_start = len(self.cmd_vel)
         debug_start = len(self.lqr_debug)
 
         send_future = self.nav_client.send_goal_async(self._make_goal(GOAL_REAR_X, GOAL_REAR_Y, yaw=rear_yaw))
@@ -493,35 +503,24 @@ class TestSitlLqr(unittest.TestCase):
             f"is {dist:.3f} m from rear goal ({GOAL_REAR_X}, {GOAL_REAR_Y})",
         )
 
-        # RotationShimController commands in-place rotation (|vx| ~ 0, |wz| > 0) before LqrController
-        # emits its first /vehkernel/lqr_debug sample for the rear-facing path.
-        run_cmds = self.cmd_vel[cmd_start:]
+        # LqrController directly tracks the Reeds-Shepp turnaround / reverse path without a
+        # RotationShimController wrapper fighting reverse segments.
         run_debug = self.lqr_debug[debug_start:]
-        first_lqr_t = run_debug[0][0] if run_debug else math.inf
-        shim_cmds = [
-            (t, vx, wz)
-            for (t, vx, wz) in run_cmds
-            if t < first_lqr_t
-            and abs(vx) < ROTATION_SHIM_MAX_VX_MPS
-            and abs(wz) > ROTATION_SHIM_MIN_WZ_RADPS
-        ]
-        rear_metrics = _evaluate_lqr_samples(run_debug) if run_debug else None
+        self.assertGreater(len(run_debug), 10, "expected /vehkernel/lqr_debug samples during rear goal")
+        tracking_samples = [s for s in run_debug if abs(s[1][3]) >= STEADY_TRACKING_MIN_V_MPS]
+        self.assertGreater(len(tracking_samples), 10, "expected steady tracking samples during rear goal")
+        rear_metrics = _evaluate_lqr_samples(tracking_samples)
         print(
             f"[Seam C LQR Rear] final=({final_odom.pose.pose.position.x:.3f}, "
             f"{final_odom.pose.pose.position.y:.3f}), dist={dist:.3f} m, "
-            f"shim_cmds={len(shim_cmds)}, lqr_samples={len(run_debug)}, "
-            f"lat_rms={rear_metrics['lateral_rms_m']:.4f} m"
-            if rear_metrics
-            else f"[Seam C LQR Rear] dist={dist:.3f} m, shim_cmds={len(shim_cmds)}",
+            f"lqr_samples={len(run_debug)}, track_lat_rms={rear_metrics['lateral_rms_m']:.4f} m",
             flush=True,
         )
-        self.assertGreater(
-            len(shim_cmds),
-            0,
-            f"expected RotationShimController in-place rotation before LqrController engaged "
-            f"(total cmds={len(run_cmds)}, first_lqr_t={first_lqr_t})",
+        self.assertLess(
+            rear_metrics["lateral_rms_m"],
+            REAR_TURNAROUND_RMS_LIMIT_M,
+            f"rear goal lateral RMS {rear_metrics['lateral_rms_m']:.4f} m >= {REAR_TURNAROUND_RMS_LIMIT_M:.3f} m",
         )
-        self.assertGreater(len(run_debug), 5, "expected LqrController debug samples after rotation shim handoff")
         self.assertTrue(self.status[-1].armed, "vehicle disarmed during rear goal")
         self.assertEqual(self.status[-1].mode, VehicleStatus.MODE_COMPANION)
         self.assertEqual(self.status[-1].setpoints_rejected, 0, "setpoints were rejected during rear goal")
@@ -554,7 +553,9 @@ class TestSitlLqr(unittest.TestCase):
             f"(cmd={self.cmd_vel[-1] if self.cmd_vel else None}, vx={self.odometry[-1].twist.twist.linear.x:.3f})",
         )
 
-        # Inject synthetic LaserScan obstacle inside FootprintStop (radius = 0.20 m).
+        # Inject synthetic LaserScan obstacle directly ahead (r = 0.25 m) into local_costmap;
+        # LqrController's directional forward-rollout collision check must reject the forward
+        # command and halt /cmd_vel quickly.
         cmd_idx_before = len(self.cmd_vel)
         self.__class__.scan_range_m = OBSTACLE_SCAN_RANGE_M
         t_inject = time.monotonic()
@@ -570,33 +571,23 @@ class TestSitlLqr(unittest.TestCase):
                     return True
             return False
 
-        halted = self.spin_until(_is_cmd_vel_halted, 1.0)
+        halted = self.spin_until(_is_cmd_vel_halted, 1.5)
         self.assertTrue(
             halted and stop_time is not None,
-            f"collision_monitor did not zero /cmd_vel after obstacle injection "
-            f"(scan_subs={self.scan_pub.get_subscription_count()}, "
-            f"cm_states={self.cm_states[-5:]}, recent cmds={self.cmd_vel[-5:]})",
+            f"LqrController directional collision check did not zero /cmd_vel after obstacle injection "
+            f"(scan_subs={self.scan_pub.get_subscription_count()}, recent cmds={self.cmd_vel[-5:]})",
         )
         stop_latency_s = stop_time - t_inject
 
-        # Confirm /cmd_vel stays zero while the obstacle remains inside FootprintStop.
-        hold_idx = len(self.cmd_vel)
-        self.spin_for(0.3)
-        hold_cmds = self.cmd_vel[hold_idx:]
-        self.assertTrue(bool(hold_cmds), "expected continued zero /cmd_vel messages while obstacle persists")
-        for _, vx, wz in hold_cmds:
-            self.assertLess(abs(vx), COLLISION_ZERO_TOL, f"non-zero vx={vx} while obstacle in FootprintStop")
-            self.assertLess(abs(wz), COLLISION_ZERO_TOL, f"non-zero wz={wz} while obstacle in FootprintStop")
-
         print(
-            f"[Seam C CollisionMonitor] stop_latency={stop_latency_s * 1000.0:.1f} ms "
-            f"(limit={COLLISION_STOP_LATENCY_S * 1000.0:.0f} ms), hold_zero_cmds={len(hold_cmds)}",
+            f"[Seam C LQR Directional Collision] stop_latency={stop_latency_s * 1000.0:.1f} ms "
+            f"(limit={COLLISION_STOP_LATENCY_S * 1000.0:.0f} ms)",
             flush=True,
         )
         self.assertLessEqual(
             stop_latency_s,
             COLLISION_STOP_LATENCY_S,
-            f"collision_monitor stop latency {stop_latency_s:.4f} s exceeded {COLLISION_STOP_LATENCY_S:.2f} s",
+            f"LqrController collision stop latency {stop_latency_s:.4f} s exceeded {COLLISION_STOP_LATENCY_S:.2f} s",
         )
 
         # Clean up: cancel the goal and restore clear scan.

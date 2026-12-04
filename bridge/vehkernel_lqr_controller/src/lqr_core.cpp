@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <tuple>
 
 namespace vehkernel_lqr_controller {
 
@@ -16,6 +17,11 @@ constexpr double kCurvatureEpsilon = 1e-6;
 constexpr double kZeroSpeedTolerance = 1e-6;
 constexpr double kLocalSearchForwardArc = 2.0;
 constexpr double kLocalSearchFallbackDist = 1.0;
+constexpr double kInPlaceDeadbandLowRad = 0.02;
+constexpr double kInPlaceDeadbandHighRad = 0.05;
+constexpr double kGoalOvershootMarginM = 0.02;
+constexpr double kGoalApproachMarginRatio = 0.35;
+constexpr double kYawRateLagDecaySpan = 0.65;
 
 [[nodiscard]] bool is_valid_config(const LqrConfig& config) noexcept
 {
@@ -25,9 +31,14 @@ constexpr double kLocalSearchFallbackDist = 1.0;
         std::isfinite(config.az_max) && std::isfinite(config.q_lateral) && std::isfinite(config.q_heading) &&
         std::isfinite(config.r_angular) && std::isfinite(config.v_min_lqr) &&
         std::isfinite(config.min_approach_linear_velocity) && std::isfinite(config.max_lateral_accel) &&
-        std::isfinite(config.min_turning_radius) && std::isfinite(config.cusp_tolerance) &&
+        std::isfinite(config.min_turning_radius) && std::isfinite(config.curvature_wz_fraction) &&
+        std::isfinite(config.curvature_preview_dist) && std::isfinite(config.prediction_horizon_s) &&
+        std::isfinite(config.cusp_tolerance) &&
         std::isfinite(config.slowdown_heading_error) && std::isfinite(config.slowdown_lateral_error) &&
-        std::isfinite(config.goal_heading_kp) && std::isfinite(config.xy_goal_tolerance);
+        std::isfinite(config.yaw_rate_lag_threshold) &&
+        std::isfinite(config.goal_heading_kp) && std::isfinite(config.xy_goal_tolerance) &&
+        std::isfinite(config.heading_align_enter_rad) && std::isfinite(config.heading_align_exit_rad) &&
+        std::isfinite(config.min_in_place_angular_vel) && std::isfinite(config.min_reversal_segment_length);
     if (!all_finite) {
         return false;
     }
@@ -50,10 +61,23 @@ constexpr double kLocalSearchFallbackDist = 1.0;
     if (config.max_lateral_accel <= 0.0 || config.min_turning_radius <= 0.0) {
         return false;
     }
-    if (config.cusp_tolerance < 0.0 || config.slowdown_heading_error <= 0.0 || config.slowdown_lateral_error <= 0.0) {
+    if (config.curvature_wz_fraction <= 0.0 || config.curvature_wz_fraction > 1.0) {
+        return false;
+    }
+    if (config.curvature_preview_dist < 0.0 || config.prediction_horizon_s < 0.0) {
+        return false;
+    }
+    if (config.cusp_tolerance < 0.0 || config.slowdown_heading_error <= 0.0 || config.slowdown_lateral_error <= 0.0 ||
+        config.yaw_rate_lag_threshold < 0.0) {
         return false;
     }
     if (config.goal_heading_kp < 0.0 || config.xy_goal_tolerance < 0.0) {
+        return false;
+    }
+    if (config.heading_align_exit_rad <= 0.0 || config.heading_align_enter_rad < config.heading_align_exit_rad) {
+        return false;
+    }
+    if (config.min_in_place_angular_vel < 0.0 || config.min_reversal_segment_length < 0.0) {
         return false;
     }
     if (config.gain_table_bins < 2 || config.curvature_window < 1) {
@@ -75,6 +99,9 @@ constexpr double kLocalSearchFallbackDist = 1.0;
 
 [[nodiscard]] double slew_clamp_angular(double target_w, double prev_w, const LqrConfig& config) noexcept
 {
+    if (!config.enable_angular_slew_limit) {
+        return std::clamp(target_w, -config.wz_max, config.wz_max);
+    }
     const double max_delta = std::abs(config.az_max) * config.control_dt;
     const double slewed = std::clamp(target_w, prev_w - max_delta, prev_w + max_delta);
     return std::clamp(slewed, -config.wz_max, config.wz_max);
@@ -88,6 +115,23 @@ constexpr double kLocalSearchFallbackDist = 1.0;
     // Linearly decay from 1.0 at threshold down to 0.0 at 2 * threshold.
     const double ratio = (abs_error - threshold) / threshold;
     return std::clamp(1.0 - ratio, 0.0, 1.0);
+}
+
+[[nodiscard]] double compute_in_place_angular_target(
+    double e_theta,
+    double kp,
+    double min_vel,
+    double wz_max) noexcept
+{
+    const double abs_err = std::abs(e_theta);
+    double w_mag = std::min(kp * abs_err, wz_max);
+    if (min_vel > 0.0 && abs_err > kInPlaceDeadbandLowRad) {
+        const double blend = std::clamp(
+            (abs_err - kInPlaceDeadbandLowRad) / (kInPlaceDeadbandHighRad - kInPlaceDeadbandLowRad), 0.0, 1.0);
+        const double floor_vel = std::min(min_vel * blend, wz_max);
+        w_mag = std::max(w_mag, floor_vel);
+    }
+    return (e_theta >= 0.0) ? -w_mag : w_mag;
 }
 
 struct IndexedPose {
@@ -136,9 +180,13 @@ void populate_segment_geometry(PathSegment& segment, double min_turning_radius, 
         return;
     }
 
+    const std::size_t stride_cap = std::max<std::size_t>(1, curvature_window);
+    const std::size_t tangent_stride_cap = std::max<std::size_t>(1, stride_cap / 2);
+
     for (std::size_t i = 1; i + 1 < count; ++i) {
+        const std::size_t t_stride = std::min({tangent_stride_cap, i, count - 1 - i});
         segment.points[i].tangent_theta = chord_heading(
-            segment.points[i - 1].pose, segment.points[i + 1].pose, segment.points[i].pose.theta);
+            segment.points[i - t_stride].pose, segment.points[i + t_stride].pose, segment.points[i].pose.theta);
     }
     const double start_edge =
         chord_heading(segment.points[0].pose, segment.points[1].pose, segment.points[0].pose.theta);
@@ -149,7 +197,6 @@ void populate_segment_geometry(PathSegment& segment, double min_turning_radius, 
     segment.points[count - 1].tangent_theta =
         wrap_angle(end_edge + wrap_angle(end_edge - segment.points[count - 2].tangent_theta));
 
-    const std::size_t stride_cap = std::max<std::size_t>(1, curvature_window);
     std::vector<double> raw_kappa(count, 0.0);
     for (std::size_t i = 1; i + 1 < count; ++i) {
         const std::size_t stride = std::min({stride_cap, i, count - 1 - i});
@@ -374,7 +421,8 @@ const LqrGains& GainTable::gains_at(std::size_t index) const noexcept
 std::vector<PathSegment> PathSegmenter::segment(
     std::span<const Pose2D> path,
     double min_turning_radius,
-    std::size_t curvature_window)
+    std::size_t curvature_window,
+    double min_reversal_segment_length)
 {
     std::vector<PathSegment> segments;
     if (path.empty()) {
@@ -418,9 +466,11 @@ std::vector<PathSegment> PathSegmenter::segment(
 
     const std::size_t step_count = unique.size() - 1;
     std::vector<SegmentDirection> step_dirs(step_count, SegmentDirection::Forward);
+    std::vector<double> step_lengths(step_count, 0.0);
     for (std::size_t k = 0; k < step_count; ++k) {
         const double dx = unique[k + 1].pose.x - unique[k].pose.x;
         const double dy = unique[k + 1].pose.y - unique[k].pose.y;
+        step_lengths[k] = std::hypot(dx, dy);
         const double dot_start = (dx * std::cos(unique[k].pose.theta)) + (dy * std::sin(unique[k].pose.theta));
         const double dot_end = (dx * std::cos(unique[k + 1].pose.theta)) + (dy * std::sin(unique[k + 1].pose.theta));
         const double dot_avg = 0.5 * (dot_start + dot_end);
@@ -436,25 +486,106 @@ std::vector<PathSegment> PathSegmenter::segment(
         }
     }
 
+    struct DirRun {
+        SegmentDirection direction{SegmentDirection::Forward};
+        std::size_t start{0};
+        std::size_t end{0};
+        double length{0.0};
+    };
+
+    std::vector<DirRun> runs;
     std::size_t run_start = 0;
     while (run_start < step_count) {
         std::size_t run_end = run_start;
+        double run_len = step_lengths[run_start];
         while (run_end + 1 < step_count && step_dirs[run_end + 1] == step_dirs[run_start]) {
             ++run_end;
+            run_len += step_lengths[run_end];
         }
+        runs.push_back(DirRun{
+            .direction = step_dirs[run_start],
+            .start = run_start,
+            .end = run_end,
+            .length = run_len,
+        });
+        run_start = run_end + 1;
+    }
 
+    // Absorb spurious micro-segments caused by planner path smoothing into their longer neighbor
+    // so the vehicle never rocks back and forth at noisy direction flips.
+    if (min_reversal_segment_length > 0.0) {
+        while (runs.size() > 1) {
+            std::size_t shortest_idx = runs.size();
+            double shortest_len = min_reversal_segment_length;
+            for (std::size_t i = 0; i < runs.size(); ++i) {
+                if (runs[i].length < shortest_len) {
+                    shortest_len = runs[i].length;
+                    shortest_idx = i;
+                }
+            }
+            if (shortest_idx == runs.size()) {
+                break;
+            }
+
+            const bool has_prev = shortest_idx > 0;
+            const bool has_next = (shortest_idx + 1) < runs.size();
+            SegmentDirection absorbed_dir = runs[shortest_idx].direction;
+            if (has_prev && has_next) {
+                absorbed_dir = (runs[shortest_idx - 1].length >= runs[shortest_idx + 1].length)
+                                   ? runs[shortest_idx - 1].direction
+                                   : runs[shortest_idx + 1].direction;
+            } else if (has_prev) {
+                absorbed_dir = runs[shortest_idx - 1].direction;
+            } else if (has_next) {
+                absorbed_dir = runs[shortest_idx + 1].direction;
+            }
+            runs[shortest_idx].direction = absorbed_dir;
+
+            std::vector<DirRun> merged;
+            merged.reserve(runs.size());
+            for (const auto& run : runs) {
+                if (!merged.empty() && merged.back().direction == run.direction) {
+                    merged.back().end = run.end;
+                    merged.back().length += run.length;
+                } else {
+                    merged.push_back(run);
+                }
+            }
+            runs = std::move(merged);
+        }
+    }
+
+    segments.reserve(runs.size());
+    for (const auto& run : runs) {
         PathSegment seg{};
-        seg.direction = step_dirs[run_start];
-        seg.source_start_index = unique[run_start].source_index;
-        seg.source_end_index = unique[run_end + 1].source_index;
-        seg.points.reserve(run_end - run_start + 2);
-        for (std::size_t idx = run_start; idx <= run_end + 1; ++idx) {
+        seg.direction = run.direction;
+        seg.source_start_index = unique[run.start].source_index;
+        seg.source_end_index = unique[run.end + 1].source_index;
+        seg.points.reserve(run.end - run.start + 2);
+        // Drop absorbed opposite-direction jitter steps so chord tangents stay monotonic
+        // (avoiding single-point ~180 deg heading glitches at absorbed micro-reversals).
+        for (std::size_t idx = run.start; idx <= run.end + 1; ++idx) {
+            const bool is_last = (idx == run.end + 1);
+            if (!is_last && step_dirs[idx] != run.direction) {
+                continue;
+            }
+            if (!seg.points.empty()) {
+                const double dx = unique[idx].pose.x - seg.points.back().pose.x;
+                const double dy = unique[idx].pose.y - seg.points.back().pose.y;
+                if (std::hypot(dx, dy) < kMinPointSpacing) {
+                    if (is_last) {
+                        seg.points.back().pose = unique[idx].pose;
+                    }
+                    continue;
+                }
+            }
             seg.points.push_back(PathPoint{.pose = unique[idx].pose, .arc_length = 0.0, .curvature = 0.0});
+        }
+        if (seg.points.empty()) {
+            seg.points.push_back(PathPoint{.pose = unique[run.end + 1].pose, .arc_length = 0.0, .curvature = 0.0});
         }
         populate_segment_geometry(seg, min_turning_radius, curvature_window);
         segments.push_back(std::move(seg));
-
-        run_start = run_end + 1;
     }
 
     return segments;
@@ -462,7 +593,7 @@ std::vector<PathSegment> PathSegmenter::segment(
 
 std::vector<PathSegment> PathSegmenter::segment(std::span<const Pose2D> path, const LqrConfig& config)
 {
-    return segment(path, config.min_turning_radius, config.curvature_window);
+    return segment(path, config.min_turning_radius, config.curvature_window, config.min_reversal_segment_length);
 }
 
 FrenetProjection project_onto_segment(
@@ -574,10 +705,12 @@ double compute_longitudinal_speed(
         return slew_clamp_linear(0.0, prev_linear_x, config);
     }
 
-    // 1. Curvature bound: enforce lateral acceleration and angular-rate tracking limits.
+    // 1. Curvature bound: enforce lateral acceleration and angular-rate tracking limits
+    //    (reserving (1 - curvature_wz_fraction) * wz_max for feedback authority).
     const double abs_kappa = std::abs(kappa_ref);
     const double v_curv_ay = std::sqrt(std::max(0.0, config.max_lateral_accel) / (abs_kappa + kCurvatureEpsilon));
-    const double v_curv_wz = std::max(0.0, config.wz_max) / (abs_kappa + kCurvatureEpsilon);
+    const double wz_budget = std::max(0.0, config.wz_max * config.curvature_wz_fraction);
+    const double v_curv_wz = wz_budget / (abs_kappa + kCurvatureEpsilon);
     double v_mag = std::min({v_max_dir, v_curv_ay, v_curv_wz});
 
     // 2. Stop / cusp deceleration ramp from remaining arc length.
@@ -625,17 +758,34 @@ LqrGains LqrControllerCore::lookup_gains(double speed_magnitude) const noexcept
 bool LqrControllerCore::set_path(std::span<const Pose2D> path)
 {
     segments_ = PathSegmenter::segment(path, config_);
-    reset();
-    return !segments_.empty();
+    if (segments_.empty()) {
+        reset();
+        return false;
+    }
+    reset_tracking_state();
+    return true;
 }
 
-void LqrControllerCore::reset() noexcept
+void LqrControllerCore::reset_tracking_state() noexcept
 {
     active_segment_index_ = 0;
     active_point_index_ = 0;
     has_projection_ = false;
     cusp_stopping_ = false;
     goal_xy_reached_ = false;
+    path_heading_aligning_ = false;
+}
+
+void LqrControllerCore::reset_command_state() noexcept
+{
+    last_cmd_ = Velocity2D{};
+    has_last_cmd_ = false;
+}
+
+void LqrControllerCore::reset() noexcept
+{
+    reset_tracking_state();
+    reset_command_state();
 }
 
 LqrStepResult LqrControllerCore::compute_command(
@@ -647,22 +797,34 @@ LqrStepResult LqrControllerCore::compute_command(
         return result;
     }
 
+    // Slew-clamp against our own prior command (seeded from measured velocity only on the first tick
+    // after reset) so wheel stiction, actuator lag, or downstream collision_monitor scaling can never
+    // trap the controller at a low-speed fixed point.
+    const Velocity2D prev_cmd = has_last_cmd_ ? last_cmd_ : current_velocity;
+    auto finalize = [&](LqrStepResult& out) noexcept -> LqrStepResult {
+        last_cmd_ = Velocity2D{.linear_x = out.command.linear_x, .angular_z = out.command.angular_z};
+        has_last_cmd_ = true;
+        return out;
+    };
+
     const PathSegment& seg = segments_[active_segment_index_];
     const bool is_final_segment = (active_segment_index_ + 1 == segments_.size());
 
-    FrenetProjection proj{};
-    if (has_projection_) {
-        const std::size_t search_start = (active_point_index_ > 1) ? (active_point_index_ - 1) : 0;
-        proj = project_onto_segment(current_pose, seg, search_start, kLocalSearchForwardArc);
-        const double dist = std::hypot(
-            current_pose.x - proj.reference_pose.x, current_pose.y - proj.reference_pose.y);
-        if (!proj.valid || dist > kLocalSearchFallbackDist) {
-            proj = project_onto_segment(current_pose, seg, 0, 0.0);
+    // Project actual current pose for goal/cusp distance checks.
+    auto project_pose = [&](const Pose2D& query_pose) noexcept -> FrenetProjection {
+        if (has_projection_) {
+            const std::size_t search_start = (active_point_index_ > 1) ? (active_point_index_ - 1) : 0;
+            FrenetProjection local = project_onto_segment(query_pose, seg, search_start, kLocalSearchForwardArc);
+            const double dist = std::hypot(
+                query_pose.x - local.reference_pose.x, query_pose.y - local.reference_pose.y);
+            if (local.valid && dist <= kLocalSearchFallbackDist) {
+                return local;
+            }
         }
-    } else {
-        proj = project_onto_segment(current_pose, seg, 0, 0.0);
-    }
+        return project_onto_segment(query_pose, seg, 0, 0.0);
+    };
 
+    const FrenetProjection proj = project_pose(current_pose);
     if (!proj.valid) {
         return result;
     }
@@ -670,7 +832,7 @@ LqrStepResult LqrControllerCore::compute_command(
     active_point_index_ = proj.point_index;
     has_projection_ = true;
 
-    // Goal-arrival in-place heading alignment (final segment only).
+    // Goal-arrival in-place heading alignment and overshoot recovery (final segment only).
     if (is_final_segment) {
         const Pose2D& goal_pose = seg.points.back().pose;
         const double dist_to_goal = std::hypot(current_pose.x - goal_pose.x, current_pose.y - goal_pose.y);
@@ -679,11 +841,12 @@ LqrStepResult LqrControllerCore::compute_command(
 
         if (dist_to_goal <= enter_tol || (goal_xy_reached_ && dist_to_goal <= exit_tol)) {
             goal_xy_reached_ = true;
-            const double v_cmd = slew_clamp_linear(0.0, current_velocity.linear_x, config_);
+            path_heading_aligning_ = false;
+            const double v_cmd = slew_clamp_linear(0.0, prev_cmd.linear_x, config_);
             const double e_theta_goal = wrap_angle(current_pose.theta - goal_pose.theta);
-            const double w_target =
-                std::clamp(-config_.goal_heading_kp * e_theta_goal, -config_.wz_max, config_.wz_max);
-            const double w_cmd = slew_clamp_angular(w_target, current_velocity.angular_z, config_);
+            const double w_target = compute_in_place_angular_target(
+                e_theta_goal, config_.goal_heading_kp, config_.min_in_place_angular_vel, config_.wz_max);
+            const double w_cmd = slew_clamp_angular(w_target, prev_cmd.angular_z, config_);
 
             result.command.linear_x = v_cmd;
             result.command.angular_z = w_cmd;
@@ -698,10 +861,49 @@ LqrStepResult LqrControllerCore::compute_command(
             result.debug.segment_reverse = seg.is_reverse();
             result.debug.remaining_segment_length = proj.remaining_arc_length;
             result.debug.goal_heading_aligning = true;
+            result.debug.path_heading_aligning = false;
             result.valid = true;
-            return result;
+            return finalize(result);
         }
         goal_xy_reached_ = false;
+
+        // If the vehicle slightly overshot past the final waypoint, gently pull back toward the
+        // goal rather than continuing away at min_approach_linear_velocity.
+        if (proj.remaining_arc_length <= 1e-3) {
+            const double dx_goal = goal_pose.x - current_pose.x;
+            const double dy_goal = goal_pose.y - current_pose.y;
+            const double along = (dx_goal * std::cos(current_pose.theta)) + (dy_goal * std::sin(current_pose.theta));
+            const bool overshot = (!seg.is_reverse() && along < -kGoalOvershootMarginM) ||
+                                  (seg.is_reverse() && along > kGoalOvershootMarginM);
+            if (overshot) {
+                path_heading_aligning_ = false;
+                const double pull_speed = std::min(config_.min_approach_linear_velocity, std::abs(along));
+                const double v_target = std::clamp(
+                    (along >= 0.0) ? pull_speed : -pull_speed, config_.vx_min, config_.vx_max);
+                const double v_cmd = slew_clamp_linear(v_target, prev_cmd.linear_x, config_);
+                const double e_theta_goal = wrap_angle(current_pose.theta - goal_pose.theta);
+                const double w_target = compute_in_place_angular_target(
+                    e_theta_goal, config_.goal_heading_kp, config_.min_in_place_angular_vel, config_.wz_max);
+                const double w_cmd = slew_clamp_angular(w_target, prev_cmd.angular_z, config_);
+
+                result.command.linear_x = v_cmd;
+                result.command.angular_z = w_cmd;
+                result.debug.e_y = proj.e_y;
+                result.debug.e_theta = e_theta_goal;
+                result.debug.kappa_ref = 0.0;
+                result.debug.v_cmd = v_cmd;
+                result.debug.w_ff = 0.0;
+                result.debug.w_fb = w_cmd;
+                result.debug.w_cmd = w_cmd;
+                result.debug.segment_index = active_segment_index_;
+                result.debug.segment_reverse = seg.is_reverse();
+                result.debug.remaining_segment_length = 0.0;
+                result.debug.goal_heading_aligning = false;
+                result.debug.path_heading_aligning = false;
+                result.valid = true;
+                return finalize(result);
+            }
+        }
     }
 
     // Cusp stop and segment handoff (non-final segments only).
@@ -709,17 +911,82 @@ LqrStepResult LqrControllerCore::compute_command(
         const double cusp_stop_dist = std::max(config_.cusp_tolerance, 1e-3);
         if (proj.remaining_arc_length <= cusp_stop_dist) {
             cusp_stopping_ = true;
+            path_heading_aligning_ = false;
         }
     }
 
-    const double v_cmd = compute_longitudinal_speed(
+    // Direction-aware in-place heading alignment at v -> 0 (handles forward and reverse segments).
+    if (!cusp_stopping_) {
+        const double abs_e_theta = std::abs(proj.e_theta);
+        if (!path_heading_aligning_ && abs_e_theta >= config_.heading_align_enter_rad) {
+            path_heading_aligning_ = true;
+        } else if (path_heading_aligning_ && abs_e_theta <= config_.heading_align_exit_rad) {
+            path_heading_aligning_ = false;
+        }
+
+        if (path_heading_aligning_) {
+            const double v_cmd = slew_clamp_linear(0.0, prev_cmd.linear_x, config_);
+            const double w_target = compute_in_place_angular_target(
+                proj.e_theta, config_.goal_heading_kp, config_.min_in_place_angular_vel, config_.wz_max);
+            const double w_cmd = slew_clamp_angular(w_target, prev_cmd.angular_z, config_);
+
+            result.command.linear_x = v_cmd;
+            result.command.angular_z = w_cmd;
+            result.debug.e_y = proj.e_y;
+            result.debug.e_theta = proj.e_theta;
+            result.debug.kappa_ref = 0.0;
+            result.debug.v_cmd = v_cmd;
+            result.debug.w_ff = 0.0;
+            result.debug.w_fb = w_cmd;
+            result.debug.w_cmd = w_cmd;
+            result.debug.segment_index = active_segment_index_;
+            result.debug.segment_reverse = seg.is_reverse();
+            result.debug.remaining_segment_length = proj.remaining_arc_length;
+            result.debug.goal_heading_aligning = false;
+            result.debug.path_heading_aligning = true;
+            result.valid = true;
+            return finalize(result);
+        }
+    }
+
+    // Compensate closed-loop actuator/odometry lag by evaluating Frenet feedback and curvature
+    // feedforward at the kinematically predicted pose prediction_horizon_s ahead.
+    FrenetProjection ctrl_proj = proj;
+    if (!cusp_stopping_ && config_.prediction_horizon_s > 0.0) {
+        const double pred_v = std::clamp(current_velocity.linear_x, config_.vx_min, config_.vx_max);
+        const double pred_w = std::clamp(current_velocity.angular_z, -config_.wz_max, config_.wz_max);
+        const Pose2D pred_pose = step_unicycle(current_pose, pred_v, pred_w, config_.prediction_horizon_s);
+        const FrenetProjection predicted = project_pose(pred_pose);
+        if (predicted.valid) {
+            ctrl_proj = predicted;
+        }
+    }
+
+    // Look ahead along the active segment to decelerate smoothly BEFORE entering tight turns.
+    double speed_kappa = std::abs(ctrl_proj.kappa_ref);
+    if (config_.curvature_preview_dist > 0.0 && seg.points.size() > 1) {
+        const double preview_arc = std::max(config_.curvature_preview_dist, std::abs(prev_cmd.linear_x));
+        const double arc_limit = proj.arc_length + preview_arc;
+        for (std::size_t i = proj.point_index; i < seg.points.size(); ++i) {
+            if (i > proj.point_index && seg.points[i].arc_length > arc_limit) {
+                break;
+            }
+            speed_kappa = std::max(speed_kappa, std::abs(seg.points[i].curvature));
+        }
+    }
+
+    const double effective_remaining_arc =
+        is_final_segment ? std::max(0.0, proj.remaining_arc_length - (kGoalApproachMarginRatio * config_.xy_goal_tolerance))
+                         : proj.remaining_arc_length;
+
+    double v_cmd = compute_longitudinal_speed(
         config_,
         seg.is_reverse(),
-        proj.kappa_ref,
-        proj.remaining_arc_length,
-        std::abs(proj.e_y),
-        std::abs(proj.e_theta),
-        current_velocity.linear_x,
+        speed_kappa,
+        effective_remaining_arc,
+        std::abs(ctrl_proj.e_y),
+        std::abs(ctrl_proj.e_theta),
+        prev_cmd.linear_x,
         cusp_stopping_);
 
     if (cusp_stopping_ && std::abs(v_cmd) <= kZeroSpeedTolerance) {
@@ -727,8 +994,9 @@ LqrStepResult LqrControllerCore::compute_command(
         active_point_index_ = 0;
         has_projection_ = false;
         cusp_stopping_ = false;
+        path_heading_aligning_ = false;
 
-        const double w_cmd = slew_clamp_angular(0.0, current_velocity.angular_z, config_);
+        const double w_cmd = slew_clamp_angular(0.0, prev_cmd.angular_z, config_);
         result.command.linear_x = 0.0;
         result.command.angular_z = w_cmd;
         result.debug.e_y = proj.e_y;
@@ -742,24 +1010,48 @@ LqrStepResult LqrControllerCore::compute_command(
         result.debug.segment_reverse = segments_[active_segment_index_].is_reverse();
         result.debug.remaining_segment_length = segments_[active_segment_index_].total_length;
         result.debug.goal_heading_aligning = false;
+        result.debug.path_heading_aligning = false;
         result.valid = true;
-        return result;
+        return finalize(result);
     }
 
-    const LqrGains gains = gain_table_.lookup(std::abs(v_cmd));
-    const double w_ff = config_.enable_curvature_feedforward ? (v_cmd * proj.kappa_ref) : 0.0;
-    const double v_sign = (std::abs(v_cmd) > kZeroSpeedTolerance)
-                              ? ((v_cmd > 0.0) ? 1.0 : -1.0)
-                              : (seg.is_reverse() ? -1.0 : 1.0);
-    const double w_fb = (-v_sign * gains.k_y * proj.e_y) - (gains.k_theta * proj.e_theta);
-    const double w_raw = std::clamp(w_ff + w_fb, -config_.wz_max, config_.wz_max);
-    const double w_cmd = slew_clamp_angular(w_raw, current_velocity.angular_z, config_);
+    auto compute_steering = [&](double linear_v) noexcept {
+        const LqrGains gains = gain_table_.lookup(std::abs(linear_v));
+        const double w_ff_val = config_.enable_curvature_feedforward ? (linear_v * ctrl_proj.kappa_ref) : 0.0;
+        const double v_sign = (std::abs(linear_v) > kZeroSpeedTolerance)
+                                  ? ((linear_v > 0.0) ? 1.0 : -1.0)
+                                  : (seg.is_reverse() ? -1.0 : 1.0);
+        const double w_fb_val = (-v_sign * gains.k_y * ctrl_proj.e_y) - (gains.k_theta * ctrl_proj.e_theta);
+        const double w_raw_val = std::clamp(w_ff_val + w_fb_val, -config_.wz_max, config_.wz_max);
+        return std::tuple<double, double, double>{w_ff_val, w_fb_val, w_raw_val};
+    };
+
+    auto [w_ff, w_fb, w_raw] = compute_steering(v_cmd);
+
+    // Yaw-rate tracking lag guard: across an S-curve inflection where measured angular velocity
+    // still lags behind commanded steering, hold linear speed down toward v_min_lqr until
+    // chassis yaw rate catches up, preventing wide overshoot into obstacles.
+    if (!cusp_stopping_ && config_.yaw_rate_lag_threshold > 0.0 && std::abs(v_cmd) > config_.v_min_lqr) {
+        const double w_actual = std::clamp(current_velocity.angular_z, -config_.wz_max, config_.wz_max);
+        const double w_lag = std::abs(w_raw - w_actual);
+        if (w_lag > config_.yaw_rate_lag_threshold) {
+            const double lag_scale = std::clamp(
+                1.0 - ((w_lag - config_.yaw_rate_lag_threshold) / kYawRateLagDecaySpan), 0.0, 1.0);
+            const double target_mag =
+                config_.v_min_lqr + (lag_scale * (std::abs(v_cmd) - config_.v_min_lqr));
+            const double guarded_target = seg.is_reverse() ? -target_mag : target_mag;
+            v_cmd = slew_clamp_linear(guarded_target, prev_cmd.linear_x, config_);
+            std::tie(w_ff, w_fb, w_raw) = compute_steering(v_cmd);
+        }
+    }
+
+    const double w_cmd = slew_clamp_angular(w_raw, prev_cmd.angular_z, config_);
 
     result.command.linear_x = v_cmd;
     result.command.angular_z = w_cmd;
     result.debug.e_y = proj.e_y;
     result.debug.e_theta = proj.e_theta;
-    result.debug.kappa_ref = proj.kappa_ref;
+    result.debug.kappa_ref = ctrl_proj.kappa_ref;
     result.debug.v_cmd = v_cmd;
     result.debug.w_ff = w_ff;
     result.debug.w_fb = w_fb;
@@ -768,8 +1060,9 @@ LqrStepResult LqrControllerCore::compute_command(
     result.debug.segment_reverse = seg.is_reverse();
     result.debug.remaining_segment_length = proj.remaining_arc_length;
     result.debug.goal_heading_aligning = false;
+    result.debug.path_heading_aligning = false;
     result.valid = true;
-    return result;
+    return finalize(result);
 }
 
 }  // namespace vehkernel_lqr_controller

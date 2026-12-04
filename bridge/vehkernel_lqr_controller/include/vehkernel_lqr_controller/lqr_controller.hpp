@@ -53,6 +53,14 @@ public:
 private:
     [[nodiscard]] LqrConfig apply_speed_limit(const LqrConfig& base) const noexcept;
 
+    [[nodiscard]] bool is_command_collision_free(
+        const geometry_msgs::msg::PoseStamped& pose,
+        double linear_x,
+        double angular_z,
+        double tf_tolerance,
+        double horizon_s,
+        double step_dt) const;
+
     rcl_interfaces::msg::SetParametersResult dynamic_parameters_callback(
         const std::vector<rclcpp::Parameter>& parameters);
 
@@ -68,12 +76,20 @@ private:
     std::mutex mutex_;
     LqrControllerCore core_{};
     LqrConfig base_config_{};
+    std::string plan_frame_;
     double transform_tolerance_{0.25};
     bool publish_debug_{true};
+    bool use_collision_detection_{true};
+    double collision_check_horizon_s_{0.50};
+    double collision_check_dt_{0.05};
 
     bool speed_limit_active_{false};
     double speed_limit_value_{0.0};
     bool speed_limit_percentage_{false};
+
+    rclcpp::Clock::SharedPtr clock_;
+    rclcpp::Time last_compute_time_{0, 0, RCL_ROS_TIME};
+    bool has_last_compute_time_{false};
 };
 
 }  // namespace vehkernel_lqr_controller

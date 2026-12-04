@@ -766,5 +766,302 @@ TEST(LqrControllerCoreTest, QuantizedPlannerHeadingHasZeroSteadyStateLateralBias
     EXPECT_LT(max_abs_ey, 1e-3);
 }
 
+TEST(LqrControllerCoreTest, StictionAndExternalSlowdownDoNotDeadlockSlewClamp)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.wz_max = 1.00;
+    cfg.ax_max = 0.80;
+    cfg.ax_min = -0.80;
+    cfg.az_max = 1.50;
+    cfg.yaw_rate_lag_threshold = 0.0;  // Isolate slew-clamp behavior from yaw-rate lag throttling.
+    cfg.xy_goal_tolerance = 0.10;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 3.0, 0.05, false);
+    ASSERT_TRUE(controller.set_path(path));
+
+    // Measured /odom stays pinned at zero (simulating tire static friction or external slowdown).
+    const Pose2D pose{0.0, 0.12, 0.0};
+    const Velocity2D stalled_odom{0.0, 0.0};
+
+    double max_v_cmd = 0.0;
+    double max_abs_w_cmd = 0.0;
+    for (int step = 0; step < 25; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, stalled_odom);
+        ASSERT_TRUE(res.valid);
+        max_v_cmd = std::max(max_v_cmd, res.command.linear_x);
+        max_abs_w_cmd = std::max(max_abs_w_cmd, std::abs(res.command.angular_z));
+    }
+
+    // Without internal last_cmd_ slew tracking, v_cmd would stay trapped at ax_max * dt = 0.04 m/s.
+    EXPECT_GT(max_v_cmd, 0.45);
+    EXPECT_GT(max_abs_w_cmd, 0.30);
+}
+
+TEST(PathSegmenterTest, AbsorbsSpuriousMicroReversalsFromPlannerSmoothing)
+{
+    // Forward path with a noisy 1-step (0.04 m) backward blip in the middle and at the start.
+    std::vector<Pose2D> path;
+    path.push_back(Pose2D{0.04, 0.0, 0.0});
+    path.push_back(Pose2D{0.00, 0.0, 0.0});  // 0.04 m leading reverse jitter
+    for (int i = 1; i <= 20; ++i) {
+        path.push_back(Pose2D{0.05 * static_cast<double>(i), 0.0, 0.0});
+    }
+    path.push_back(Pose2D{0.96, 0.0, 0.0});  // 0.04 m interior reverse jitter
+    for (int i = 21; i <= 40; ++i) {
+        path.push_back(Pose2D{0.05 * static_cast<double>(i), 0.0, 0.0});
+    }
+
+    LqrConfig cfg{};
+    cfg.min_reversal_segment_length = 0.08;
+    const auto segments = PathSegmenter::segment(path, cfg);
+    ASSERT_EQ(segments.size(), 1U);
+    EXPECT_EQ(segments[0].direction, SegmentDirection::Forward);
+    // Every point tangent must stay aligned with forward (+x) travel (no 180 deg single-point flip).
+    for (const auto& pt : segments[0].points) {
+        EXPECT_LT(std::abs(wrap_angle(pt.tangent_theta)), 0.25);
+    }
+}
+
+TEST(LqrControllerCoreTest, DirectionAwareInPlaceHeadingAlignmentHandlesForwardAndReverse)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.vx_min = -0.30;
+    cfg.wz_max = 1.00;
+    cfg.ax_max = 0.80;
+    cfg.ax_min = -0.80;
+    cfg.az_max = 1.50;
+    cfg.goal_heading_kp = 2.0;
+    cfg.heading_align_enter_rad = 0.65;
+    cfg.heading_align_exit_rad = 0.25;
+    cfg.min_in_place_angular_vel = 0.25;
+    cfg.xy_goal_tolerance = 0.15;
+
+    // Case A: Forward path running in -x while robot initially faces +x (180 deg heading error).
+    {
+        LqrControllerCore controller;
+        ASSERT_TRUE(controller.configure(cfg));
+        const auto fwd_path = make_straight_path(Pose2D{0.0, 0.0, std::numbers::pi}, 2.0, 0.05, false);
+        ASSERT_TRUE(controller.set_path(fwd_path));
+
+        Pose2D pose{0.0, 0.0, 0.0};
+        Velocity2D vel{0.0, 0.0};
+        bool saw_in_place_align = false;
+        bool saw_forward_cruise = false;
+
+        for (int step = 0; step < 260; ++step) {
+            const LqrStepResult res = controller.compute_command(pose, vel);
+            ASSERT_TRUE(res.valid);
+            if (res.debug.path_heading_aligning) {
+                saw_in_place_align = true;
+                EXPECT_NEAR(res.command.linear_x, 0.0, 1e-6);
+            } else if (res.command.linear_x > 0.20) {
+                saw_forward_cruise = true;
+            }
+            pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+            vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+        }
+
+        EXPECT_TRUE(saw_in_place_align);
+        EXPECT_TRUE(saw_forward_cruise);
+        EXPECT_LE(std::hypot(pose.x - fwd_path.back().x, pose.y - fwd_path.back().y), cfg.xy_goal_tolerance * 1.25);
+    }
+
+    // Case B: Reverse path running in -x while robot faces +x (already aligned for reversing).
+    {
+        LqrControllerCore controller;
+        ASSERT_TRUE(controller.configure(cfg));
+        const auto rev_path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 1.5, 0.05, true);
+        ASSERT_TRUE(controller.set_path(rev_path));
+
+        Pose2D pose{0.0, 0.0, 0.0};
+        Velocity2D vel{0.0, 0.0};
+        bool saw_reverse_cruise = false;
+        for (int step = 0; step < 200; ++step) {
+            const LqrStepResult res = controller.compute_command(pose, vel);
+            ASSERT_TRUE(res.valid);
+            EXPECT_FALSE(res.debug.path_heading_aligning);
+            if (res.command.linear_x < -0.15) {
+                saw_reverse_cruise = true;
+            }
+            pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+            vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+        }
+
+        EXPECT_TRUE(saw_reverse_cruise);
+        EXPECT_LE(std::hypot(pose.x - rev_path.back().x, pose.y - rev_path.back().y), cfg.xy_goal_tolerance * 1.25);
+    }
+}
+
+TEST(LqrControllerCoreTest, GoalOvershootRecoversIntoToleranceCircle)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.vx_min = -0.25;
+    cfg.wz_max = 1.00;
+    cfg.min_approach_linear_velocity = 0.10;
+    cfg.xy_goal_tolerance = 0.20;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 1.0, 0.05, false);
+    ASSERT_TRUE(controller.set_path(path));
+
+    // Robot overshot 0.35 m past goal (1.0, 0.0).
+    Pose2D pose{1.35, 0.0, 0.0};
+    Velocity2D vel{0.0, 0.0};
+    bool saw_pullback = false;
+    for (int step = 0; step < 120; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+        if (res.command.linear_x < -0.02) {
+            saw_pullback = true;
+        }
+        pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+        vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+    }
+
+    EXPECT_TRUE(saw_pullback);
+    EXPECT_LE(std::hypot(pose.x - path.back().x, pose.y - path.back().y), cfg.xy_goal_tolerance);
+}
+
+TEST(LqrControllerCoreTest, PredictiveHorizonAndCurvePreviewStabilizeDelayedCornerTracking)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.vx_min = -0.25;
+    cfg.wz_max = 1.00;
+    cfg.ax_max = 0.80;
+    cfg.ax_min = -0.80;
+    cfg.az_max = 1.50;
+    cfg.q_lateral = 10.0;
+    cfg.q_heading = 4.0;
+    cfg.r_angular = 1.0;
+    cfg.max_lateral_accel = 0.30;
+    cfg.curvature_wz_fraction = 0.65;
+    cfg.curvature_preview_dist = 0.45;
+    cfg.prediction_horizon_s = 0.25;
+    cfg.enable_angular_slew_limit = false;
+    cfg.curvature_window = 5;
+    cfg.xy_goal_tolerance = 0.15;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    // Straight (1.5 m) -> 90 deg left corner (R = 0.60 m) -> Straight (2.0 m).
+    const auto s0 = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 1.5, 0.05, false);
+    const auto arc = make_arc_path(s0.back(), 0.60, 0.5 * std::numbers::pi, 0.05, false, true);
+    const auto s1 = make_straight_path(arc.back(), 2.0, 0.05, false);
+    std::vector<Pose2D> path = s0;
+    path.insert(path.end(), arc.begin() + 1, arc.end());
+    path.insert(path.end(), s1.begin() + 1, s1.end());
+    ASSERT_TRUE(controller.set_path(path));
+
+    // Simulate realistic Wheeltec plant: single 1.5 rad/s^2 vehicle smoother + 250 ms dead time
+    // + 80 ms first-order lag + 0.87 yaw gain (vehicle acc_lim_theta=1.5 unchanged).
+    Pose2D pose{0.0, 0.0, 0.0};
+    Velocity2D vel{0.40, 0.0};
+    double smoothed_w = 0.0;
+    std::array<double, 5> w_delay{0.0, 0.0, 0.0, 0.0, 0.0};
+    std::size_t delay_head = 0;
+
+    double max_abs_ey = 0.0;
+    bool slowed_before_corner = false;
+
+    for (int step = 0; step < 220; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+        if (pose.x > 1.1 && pose.x < 1.5 && res.command.linear_x < 0.45) {
+            slowed_before_corner = true;
+        }
+        max_abs_ey = std::max(max_abs_ey, std::abs(res.debug.e_y));
+
+        // Downstream velocity_smoother enforcing vehicle acc_lim_theta = 1.5 rad/s^2.
+        const double max_dw = cfg.az_max * cfg.control_dt;
+        smoothed_w = std::clamp(res.command.angular_z, smoothed_w - max_dw, smoothed_w + max_dw);
+
+        const double delayed_w = w_delay[delay_head];
+        w_delay[delay_head] = smoothed_w;
+        delay_head = (delay_head + 1) % w_delay.size();
+
+        vel.linear_x += (cfg.control_dt / 0.15) * (res.command.linear_x - vel.linear_x);
+        vel.angular_z += (cfg.control_dt / 0.08) * ((0.87 * delayed_w) - vel.angular_z);
+        pose = step_unicycle(pose, vel.linear_x, vel.angular_z, cfg.control_dt);
+    }
+
+    EXPECT_TRUE(slowed_before_corner);
+    EXPECT_LT(max_abs_ey, 0.05);
+}
+
+TEST(LqrControllerCoreTest, YawRateLagGuardPreventsSCurveInflectionOvershoot)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.vx_min = -0.25;
+    cfg.wz_max = 1.00;
+    cfg.ax_max = 0.80;
+    cfg.ax_min = -0.80;
+    cfg.az_max = 1.50;
+    cfg.q_lateral = 10.0;
+    cfg.q_heading = 4.0;
+    cfg.r_angular = 1.0;
+    cfg.v_min_lqr = 0.12;
+    cfg.max_lateral_accel = 0.30;
+    cfg.curvature_wz_fraction = 0.65;
+    cfg.curvature_preview_dist = 0.45;
+    cfg.prediction_horizon_s = 0.25;
+    cfg.yaw_rate_lag_threshold = 0.35;
+    cfg.enable_angular_slew_limit = false;
+    cfg.curvature_window = 5;
+    cfg.xy_goal_tolerance = 0.15;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    // Tight S-curve: R = 0.35 m right turn -> immediate R = 0.70 m left turn -> straight.
+    const auto arc1 = make_arc_path(Pose2D{0.0, 0.0, 0.0}, 0.35, 1.05, 0.05, false, false);
+    const auto arc2 = make_arc_path(arc1.back(), 0.70, 1.05, 0.05, false, true);
+    const auto straight = make_straight_path(arc2.back(), 1.5, 0.05, false);
+    std::vector<Pose2D> path = arc1;
+    path.insert(path.end(), arc2.begin() + 1, arc2.end());
+    path.insert(path.end(), straight.begin() + 1, straight.end());
+    ASSERT_TRUE(controller.set_path(path));
+
+    Pose2D pose{0.0, 0.0, 0.0};
+    Velocity2D vel{0.0, 0.0};
+    double smoothed_w = 0.0;
+    std::array<double, 5> w_delay{0.0, 0.0, 0.0, 0.0, 0.0};
+    std::size_t delay_head = 0;
+
+    double max_abs_ey = 0.0;
+    for (int step = 0; step < 260; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+        max_abs_ey = std::max(max_abs_ey, std::abs(res.debug.e_y));
+
+        const double max_dw = cfg.az_max * cfg.control_dt;
+        smoothed_w = std::clamp(res.command.angular_z, smoothed_w - max_dw, smoothed_w + max_dw);
+
+        const double delayed_w = w_delay[delay_head];
+        w_delay[delay_head] = smoothed_w;
+        delay_head = (delay_head + 1) % w_delay.size();
+
+        vel.linear_x += (cfg.control_dt / 0.15) * (res.command.linear_x - vel.linear_x);
+        vel.angular_z += (cfg.control_dt / 0.08) * ((0.87 * delayed_w) - vel.angular_z);
+        pose = step_unicycle(pose, vel.linear_x, vel.angular_z, cfg.control_dt);
+    }
+
+    EXPECT_LT(max_abs_ey, 0.05);
+}
+
 }  // namespace
 }  // namespace vehkernel_lqr_controller

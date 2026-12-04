@@ -266,39 +266,23 @@ def test_merged_nav2_params_and_write_temp_yaml_emit_no_aliases(monkeypatch: pyt
     lqr_cs = lqr_loaded["controller_server"]["ros__parameters"]
     assert lqr_cs["controller_frequency"] == 20.0
     lqr_fp = lqr_cs["FollowPath"]
-    assert lqr_fp["plugin"] == "nav2_rotation_shim_controller::RotationShimController"
-    assert lqr_fp["primary_controller"] == "vehkernel_lqr_controller::LqrController"
+    assert lqr_fp["plugin"] == "vehkernel_lqr_controller::LqrController"
+    assert "primary_controller" not in lqr_fp
     assert lqr_fp["vx_max"] == pytest.approx(0.35)
     assert lqr_fp["vx_min"] == pytest.approx(-0.20)
     assert lqr_fp["wz_max"] == pytest.approx(1.0)
     assert lqr_fp["ax_max"] == pytest.approx(0.6)
     assert lqr_fp["ax_min"] == pytest.approx(-0.6)
     assert lqr_fp["az_max"] == pytest.approx(1.2)
-    assert lqr_fp["rotate_to_heading_angular_vel"] == pytest.approx(1.0)
-    assert lqr_fp["max_angular_accel"] == pytest.approx(1.2)
+    assert "rotate_to_heading_angular_vel" not in lqr_fp
+    assert "max_angular_accel" not in lqr_fp
     assert "lookahead_dist" not in lqr_fp
     assert "desired_linear_vel" not in lqr_fp
     assert "batch_size" not in lqr_fp
     assert "CostCritic" not in lqr_fp
     assert lqr_loaded["local_costmap"]["local_costmap"]["ros__parameters"]["footprint_padding"] == pytest.approx(0.0)
-    lqr_cm = lqr_loaded["collision_monitor"]["ros__parameters"]
-    assert lqr_cm["polygons"] == ["FootprintStop", "FootprintSlowdown"]
-    assert lqr_cm["FootprintStop"]["type"] == "polygon"
-    assert lqr_cm["FootprintStop"]["points"] == "[[0.175, 0.36], [0.175, -0.36], [-0.5, -0.36], [-0.5, 0.36]]"
-    assert lqr_cm["FootprintStop"]["enabled"] is True
-    assert lqr_cm["FootprintSlowdown"]["type"] == "polygon"
-    assert lqr_cm["FootprintSlowdown"]["points"] == "[[0.405, 0.42], [0.405, -0.42], [-0.56, -0.42], [-0.56, 0.42]]"
-    assert lqr_cm["FootprintSlowdown"]["slowdown_ratio"] == pytest.approx(0.4)
-    assert lqr_cm["FootprintSlowdown"]["enabled"] is True
-    assert lqr_cm["observation_sources"] == ["front_lidar", "front_camera"]
-    assert lqr_cm["front_lidar"] == {"type": "scan", "topic": "/front_lidar/scan", "enabled": True}
-    assert lqr_cm["front_camera"] == {
-        "type": "pointcloud",
-        "topic": "/front_camera/points",
-        "min_height": -0.143,
-        "max_height": 0.657,
-        "enabled": True,
-    }
+    assert lqr_loaded["collision_monitor"]["ros__parameters"]["FootprintApproach"]["enabled"] is False
+    assert lqr_loaded["collision_monitor"]["ros__parameters"]["scan"]["enabled"] is False
 
     sitl_profile = load_profile(_PKG_ROOT / "vehicles" / "sitl.toml")
     sitl_lqr_path = Path(launch_helpers.build_merged_nav2_params_file(sitl_profile, controller="lqr"))
@@ -308,16 +292,8 @@ def test_merged_nav2_params_and_write_temp_yaml_emit_no_aliases(monkeypatch: pyt
         sitl_lqr_path.unlink(missing_ok=True)
     assert not any(isinstance(tok, (yaml.AnchorToken, yaml.AliasToken)) for tok in yaml.scan(sitl_lqr_text))
     sitl_lqr_loaded = yaml.safe_load(sitl_lqr_text)
-    sitl_cm = sitl_lqr_loaded["collision_monitor"]["ros__parameters"]
-    assert sitl_cm["polygons"] == ["FootprintStop", "FootprintSlowdown"]
-    assert sitl_cm["FootprintStop"]["type"] == "circle"
-    assert sitl_cm["FootprintStop"]["radius"] == pytest.approx(0.20)
-    assert "points" not in sitl_cm["FootprintStop"]
-    assert sitl_cm["FootprintSlowdown"]["type"] == "circle"
-    assert sitl_cm["FootprintSlowdown"]["radius"] == pytest.approx(0.38)
-    assert "points" not in sitl_cm["FootprintSlowdown"]
-    assert sitl_cm["observation_sources"] == ["scan"]
-    assert sitl_cm["scan"]["enabled"] is False
+    assert sitl_lqr_loaded["collision_monitor"]["ros__parameters"]["FootprintApproach"]["enabled"] is False
+    assert sitl_lqr_loaded["collision_monitor"]["ros__parameters"]["scan"]["enabled"] is False
 
     for costmap_key in ("local_costmap", "global_costmap"):
         cm = loaded[costmap_key][costmap_key]["ros__parameters"]
@@ -764,37 +740,36 @@ def test_nav2_base_transform_tolerances() -> None:
     assert lqr_cs["controller_frequency"] == 20.0
     assert lqr_cs["failure_tolerance"] == 0.3
     lqr_follow = lqr_cs["FollowPath"]
-    assert lqr_follow["plugin"] == "nav2_rotation_shim_controller::RotationShimController"
-    assert lqr_follow["primary_controller"] == "vehkernel_lqr_controller::LqrController"
-    assert lqr_follow["angular_dist_threshold"] == 0.45
-    assert lqr_follow["forward_sampling_distance"] == 0.40
-    assert lqr_follow["rotate_to_heading_angular_vel"] == 1.0
-    assert lqr_follow["max_angular_accel"] == 1.2
-    assert lqr_follow["simulate_ahead_time"] == 0.8
-    assert lqr_follow["rotate_to_goal_heading"] is False
-    assert lqr_follow["closed_loop"] is True
-    assert lqr_follow["q_lateral"] == 12.0
+    assert lqr_follow["plugin"] == "vehkernel_lqr_controller::LqrController"
+    assert "primary_controller" not in lqr_follow
+    assert lqr_follow["q_lateral"] == 10.0
     assert lqr_follow["q_heading"] == 4.0
     assert lqr_follow["r_angular"] == 1.0
-    assert lqr_follow["v_min_lqr"] == 0.08
-    assert lqr_follow["min_approach_linear_velocity"] == 0.05
-    assert lqr_follow["max_lateral_accel"] == 0.4
+    assert lqr_follow["v_min_lqr"] == 0.12
+    assert lqr_follow["min_approach_linear_velocity"] == 0.10
+    assert lqr_follow["max_lateral_accel"] == 0.30
     assert lqr_follow["min_turning_radius"] == 0.30
+    assert lqr_follow["curvature_wz_fraction"] == 0.65
+    assert lqr_follow["curvature_preview_dist"] == 0.45
+    assert lqr_follow["prediction_horizon_s"] == 0.25
+    assert lqr_follow["enable_angular_slew_limit"] is False
     assert lqr_follow["cusp_tolerance"] == 0.08
-    assert lqr_follow["slowdown_heading_error"] == 0.35
-    assert lqr_follow["slowdown_lateral_error"] == 0.20
-    assert lqr_follow["goal_heading_kp"] == 1.5
+    assert lqr_follow["min_reversal_segment_length"] == 0.08
+    assert lqr_follow["slowdown_heading_error"] == 0.55
+    assert lqr_follow["slowdown_lateral_error"] == 0.30
+    assert lqr_follow["yaw_rate_lag_threshold"] == 0.35
+    assert lqr_follow["goal_heading_kp"] == 2.0
+    assert lqr_follow["heading_align_enter_rad"] == 0.65
+    assert lqr_follow["heading_align_exit_rad"] == 0.25
+    assert lqr_follow["min_in_place_angular_vel"] == 0.25
+    assert lqr_follow["use_collision_detection"] is True
+    assert lqr_follow["collision_check_horizon_s"] == 0.50
+    assert lqr_follow["collision_check_dt"] == 0.05
     assert lqr_follow["gain_table_bins"] == 32
-    assert lqr_follow["curvature_window"] == 3
+    assert lqr_follow["curvature_window"] == 5
     assert lqr_follow["transform_tolerance"] == 0.25
     assert lqr_follow["publish_debug"] is True
-    lqr_cm = lqr_data["collision_monitor"]["ros__parameters"]
-    assert lqr_cm["polygons"] == ["FootprintStop", "FootprintSlowdown"]
-    assert lqr_cm["FootprintStop"]["action_type"] == "stop"
-    assert lqr_cm["FootprintStop"]["enabled"] is True
-    assert lqr_cm["FootprintSlowdown"]["action_type"] == "slowdown"
-    assert lqr_cm["FootprintSlowdown"]["slowdown_ratio"] == 0.4
-    assert lqr_cm["FootprintSlowdown"]["enabled"] is True
+    assert "collision_monitor" not in lqr_data
 
     bt_root = ET.fromstring((_PKG_ROOT / "params" / "navigate_to_pose.xml").read_text(encoding="utf-8"))
     dist_ctrl = bt_root.find(".//DistanceController")

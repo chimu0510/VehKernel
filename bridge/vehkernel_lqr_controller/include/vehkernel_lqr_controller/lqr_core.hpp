@@ -49,6 +49,18 @@ struct LqrConfig {
     // Curvature speed regulation and curvature clamping limits.
     double max_lateral_accel{0.60};
     double min_turning_radius{0.30};
+    // Fraction of wz_max allocated to curvature feedforward when bounding curve speed (0, 1],
+    // reserving (1 - curvature_wz_fraction) * wz_max for LQR feedback authority.
+    double curvature_wz_fraction{1.0};
+    // Forward arc-length lookahead window (m) for pre-corner curvature speed reduction.
+    double curvature_preview_dist{0.0};
+
+    // Kinematic pose prediction horizon (s) compensating actuator, smoother, and odometry loop lag.
+    double prediction_horizon_s{0.0};
+
+    // Angular slew-rate clamping toggle (disable when Nav2 velocity_smoother enforces acc_lim_theta
+    // downstream to avoid double slew-limiting phase lag).
+    bool enable_angular_slew_limit{true};
 
     // Remaining arc length threshold to decelerate to zero and switch Reeds-Shepp segments (m).
     double cusp_tolerance{0.08};
@@ -57,9 +69,23 @@ struct LqrConfig {
     double slowdown_heading_error{0.35};
     double slowdown_lateral_error{0.20};
 
+    // Angular-rate tracking lag threshold (rad/s): when |w_raw - w_odom| exceeds this threshold
+    // (e.g., across an S-curve inflection), linear speed scales down toward v_min_lqr until
+    // chassis yaw rate catches up. Set to 0.0 to disable.
+    double yaw_rate_lag_threshold{0.35};
+
     // Goal-arrival in-place heading alignment proportional gain (1/s) and XY tolerance (m).
     double goal_heading_kp{1.8};
     double xy_goal_tolerance{0.25};
+
+    // Direction-aware in-place heading alignment hysteresis thresholds (rad) and minimum angular rate (rad/s)
+    // to overcome 4WD tire turning static friction while settling cleanly inside the deadband.
+    double heading_align_enter_rad{0.65};
+    double heading_align_exit_rad{0.25};
+    double min_in_place_angular_vel{0.25};
+
+    // Minimum arc length (m) for a Reeds-Shepp reversal sub-segment; shorter smoother-induced flips are merged.
+    double min_reversal_segment_length{0.08};
 
     // Gain table grid resolution and curvature smoothing half-window (points).
     std::size_t gain_table_bins{32};
@@ -131,6 +157,7 @@ struct LqrDebugState {
     bool segment_reverse{false};
     double remaining_segment_length{0.0};
     bool goal_heading_aligning{false};
+    bool path_heading_aligning{false};
 };
 
 struct LqrStepResult {
@@ -190,7 +217,8 @@ public:
     [[nodiscard]] static std::vector<PathSegment> segment(
         std::span<const Pose2D> path,
         double min_turning_radius,
-        std::size_t curvature_window);
+        std::size_t curvature_window,
+        double min_reversal_segment_length = 0.08);
 
     [[nodiscard]] static std::vector<PathSegment> segment(
         std::span<const Pose2D> path,
@@ -234,6 +262,7 @@ public:
 
     [[nodiscard]] bool set_path(std::span<const Pose2D> path);
     void reset() noexcept;
+    void reset_command_state() noexcept;
 
     [[nodiscard]] bool has_path() const noexcept { return !segments_.empty(); }
     [[nodiscard]] std::size_t segment_count() const noexcept { return segments_.size(); }
@@ -245,6 +274,8 @@ public:
         const Velocity2D& current_velocity) noexcept;
 
 private:
+    void reset_tracking_state() noexcept;
+
     LqrConfig config_{};
     GainTable gain_table_{};
     bool configured_{false};
@@ -255,6 +286,9 @@ private:
     bool has_projection_{false};
     bool cusp_stopping_{false};
     bool goal_xy_reached_{false};
+    bool path_heading_aligning_{false};
+    Velocity2D last_cmd_{};
+    bool has_last_cmd_{false};
 };
 
 }  // namespace vehkernel_lqr_controller

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# LqrController preset wrapped by RotationShimController for Nav2 controller_server
+# LqrController preset for Nav2 controller_server with built-in direction-aware in-place
+# heading alignment and directional local_costmap trajectory collision checking
 # (select with controller:=lqr; spec 0020, ADR-0029).
-# Vehicle kinematic limits, collision_monitor polygons, and observation sources are
-# overlaid by profile.py.
+# Vehicle kinematic limits are overlaid by profile.py; collision_monitor stays disabled
+# (matching rpp and mppi) so recovery behaviors and reverse escape segments are never blocked.
 
 controller_server:
   ros__parameters:
@@ -10,52 +11,43 @@ controller_server:
     failure_tolerance: 0.3
 
     FollowPath:
-      plugin: "nav2_rotation_shim_controller::RotationShimController"
-      primary_controller: "vehkernel_lqr_controller::LqrController"
-      # RotationShimController parameters (in-place startup heading alignment at v -> 0)
-      angular_dist_threshold: 0.45
-      forward_sampling_distance: 0.40
-      rotate_to_heading_angular_vel: 1.0
-      max_angular_accel: 1.2
-      simulate_ahead_time: 0.8
-      rotate_to_goal_heading: false
-      closed_loop: true
-      # LqrController parameters (pure deterministic Frenet LQR + curvature feedforward)
+      plugin: "vehkernel_lqr_controller::LqrController"
+      # Vehicle kinematic limits (overlaid by profile.py)
       vx_max: 0.5
       vx_min: -0.3
       wz_max: 1.5
       ax_max: 1.0
       ax_min: -1.0
       az_max: 2.0
-      q_lateral: 12.0
+      # Discrete-time Frenet LQR weights + curvature feedforward + delay compensation
+      q_lateral: 10.0
       q_heading: 4.0
       r_angular: 1.0
-      v_min_lqr: 0.08
-      min_approach_linear_velocity: 0.05
-      max_lateral_accel: 0.4
+      v_min_lqr: 0.12
+      min_approach_linear_velocity: 0.10
+      max_lateral_accel: 0.30
       min_turning_radius: 0.30
+      curvature_wz_fraction: 0.65
+      curvature_preview_dist: 0.45
+      prediction_horizon_s: 0.25
+      # Nav2 velocity_smoother enforces the vehicle's acc_lim_theta downstream; disabling
+      # internal angular slew clamping avoids double slew-limiting phase lag.
+      enable_angular_slew_limit: false
       cusp_tolerance: 0.08
-      slowdown_heading_error: 0.35
-      slowdown_lateral_error: 0.20
-      goal_heading_kp: 1.5
+      min_reversal_segment_length: 0.08
+      slowdown_heading_error: 0.55
+      slowdown_lateral_error: 0.30
+      yaw_rate_lag_threshold: 0.35
+      # Direction-aware startup/cusp/goal in-place heading alignment
+      goal_heading_kp: 2.0
+      heading_align_enter_rad: 0.65
+      heading_align_exit_rad: 0.25
+      min_in_place_angular_vel: 0.25
+      # Directional forward-rollout collision check in the ROS2 adapter (allows reverse escape)
+      use_collision_detection: true
+      collision_check_horizon_s: 0.50
+      collision_check_dt: 0.05
       gain_table_bins: 32
-      curvature_window: 3
+      curvature_window: 5
       transform_tolerance: 0.25
       publish_debug: true
-
-collision_monitor:
-  ros__parameters:
-    polygons: ["FootprintStop", "FootprintSlowdown"]
-    FootprintStop:
-      type: "polygon"
-      action_type: "stop"
-      min_points: 4
-      visualize: true
-      enabled: true
-    FootprintSlowdown:
-      type: "polygon"
-      action_type: "slowdown"
-      slowdown_ratio: 0.4
-      min_points: 4
-      visualize: true
-      enabled: true

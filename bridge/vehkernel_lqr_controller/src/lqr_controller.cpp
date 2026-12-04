@@ -13,9 +13,10 @@
 
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "nav2_core/controller_exceptions.hpp"
+#include "nav2_costmap_2d/cost_values.hpp"
 #include "nav2_costmap_2d/costmap_filters/filter_values.hpp"
+#include "nav2_costmap_2d/footprint_collision_checker.hpp"
 #include "nav2_util/node_utils.hpp"
-#include "nav2_util/robot_utils.hpp"
 #include "pluginlib/class_list_macros.hpp"
 #include "tf2/exceptions.h"
 #include "tf2/time.h"
@@ -28,6 +29,10 @@ namespace {
 
 constexpr double kDefaultControllerFrequency = 20.0;
 constexpr double kDefaultXyGoalTolerance = 0.25;
+constexpr double kCommandStateIdleResetSec = 0.5;
+constexpr double kEscapeProbeMinLinearM = 0.25;
+constexpr double kEscapeProbeMinAngularRad = 0.35;
+constexpr int kEscapeProbeSteps = 12;
 constexpr const char* kDebugTopic = "/vehkernel/lqr_debug";
 
 [[nodiscard]] Pose2D to_pose2d(const geometry_msgs::msg::Pose& pose) noexcept
@@ -122,6 +127,7 @@ void LqrController::configure(
     tf_ = std::move(tf);
     costmap_ros_ = std::move(costmap_ros);
     logger_ = node->get_logger();
+    clock_ = node->get_clock();
 
     LqrConfig config{};
 
@@ -174,11 +180,20 @@ void LqrController::configure(
     load_double("min_approach_linear_velocity", config.min_approach_linear_velocity);
     load_double("max_lateral_accel", config.max_lateral_accel);
     load_double("min_turning_radius", config.min_turning_radius);
+    load_double("curvature_wz_fraction", config.curvature_wz_fraction);
+    load_double("curvature_preview_dist", config.curvature_preview_dist);
+    load_double("prediction_horizon_s", config.prediction_horizon_s);
+    load_bool("enable_angular_slew_limit", config.enable_angular_slew_limit);
     load_double("cusp_tolerance", config.cusp_tolerance);
     load_double("slowdown_heading_error", config.slowdown_heading_error);
     load_double("slowdown_lateral_error", config.slowdown_lateral_error);
+    load_double("yaw_rate_lag_threshold", config.yaw_rate_lag_threshold);
     load_double("goal_heading_kp", config.goal_heading_kp);
     load_double("xy_goal_tolerance", config.xy_goal_tolerance);
+    load_double("heading_align_enter_rad", config.heading_align_enter_rad);
+    load_double("heading_align_exit_rad", config.heading_align_exit_rad);
+    load_double("min_in_place_angular_vel", config.min_in_place_angular_vel);
+    load_double("min_reversal_segment_length", config.min_reversal_segment_length);
     load_size("gain_table_bins", config.gain_table_bins, 2);
     load_size("curvature_window", config.curvature_window, 1);
     load_bool("enable_curvature_feedforward", config.enable_curvature_feedforward);
@@ -192,6 +207,21 @@ void LqrController::configure(
     bool publish_debug = publish_debug_;
     load_bool("publish_debug", publish_debug);
 
+    bool use_collision_detection = use_collision_detection_;
+    load_bool("use_collision_detection", use_collision_detection);
+
+    double collision_check_horizon_s = collision_check_horizon_s_;
+    load_double("collision_check_horizon_s", collision_check_horizon_s);
+    if (!std::isfinite(collision_check_horizon_s) || collision_check_horizon_s < 0.0) {
+        throw std::runtime_error{"LqrController: collision_check_horizon_s must be finite and non-negative"};
+    }
+
+    double collision_check_dt = collision_check_dt_;
+    load_double("collision_check_dt", collision_check_dt);
+    if (!std::isfinite(collision_check_dt) || collision_check_dt <= 0.0) {
+        throw std::runtime_error{"LqrController: collision_check_dt must be finite and positive"};
+    }
+
     {
         std::scoped_lock lock(mutex_);
         if (!core_.configure(config)) {
@@ -200,6 +230,9 @@ void LqrController::configure(
         base_config_ = config;
         transform_tolerance_ = tf_tolerance;
         publish_debug_ = publish_debug;
+        use_collision_detection_ = use_collision_detection;
+        collision_check_horizon_s_ = collision_check_horizon_s;
+        collision_check_dt_ = collision_check_dt;
         speed_limit_active_ = false;
         speed_limit_value_ = 0.0;
         speed_limit_percentage_ = false;
@@ -241,10 +274,13 @@ void LqrController::cleanup()
     std::scoped_lock lock(mutex_);
     (void)core_.set_path({});
     core_.reset();
+    plan_frame_.clear();
     speed_limit_active_ = false;
     speed_limit_value_ = 0.0;
     speed_limit_percentage_ = false;
+    has_last_compute_time_ = false;
     debug_pub_.reset();
+    clock_.reset();
 }
 
 void LqrController::activate()
@@ -256,6 +292,11 @@ void LqrController::activate()
 
 void LqrController::deactivate()
 {
+    {
+        std::scoped_lock lock(mutex_);
+        core_.reset_command_state();
+        has_last_compute_time_ = false;
+    }
     if (debug_pub_) {
         debug_pub_->on_deactivate();
     }
@@ -265,6 +306,7 @@ void LqrController::reset()
 {
     std::scoped_lock lock(mutex_);
     core_.reset();
+    has_last_compute_time_ = false;
 }
 
 void LqrController::setPlan(const nav_msgs::msg::Path& path)
@@ -272,10 +314,20 @@ void LqrController::setPlan(const nav_msgs::msg::Path& path)
     if (path.poses.empty()) {
         std::scoped_lock lock(mutex_);
         (void)core_.set_path({});
+        plan_frame_.clear();
         throw nav2_core::InvalidPath{"LqrController received an empty path"};
     }
 
-    const std::string tracking_frame = costmap_ros_ ? costmap_ros_->getGlobalFrameID() : std::string{};
+    // Track directly in the global plan frame (typically 'map') rather than freezing the path
+    // in local_costmap's odom/icp_odom frame, so RTAB-Map localization corrections stay aligned
+    // with the planned path between replans.
+    std::string tracking_frame = path.header.frame_id;
+    if (tracking_frame.empty() && !path.poses.front().header.frame_id.empty()) {
+        tracking_frame = path.poses.front().header.frame_id;
+    }
+    if (tracking_frame.empty() && costmap_ros_) {
+        tracking_frame = costmap_ros_->getGlobalFrameID();
+    }
     double tf_tolerance = 0.0;
     {
         std::scoped_lock lock(mutex_);
@@ -325,8 +377,10 @@ void LqrController::setPlan(const nav_msgs::msg::Path& path)
 
     std::scoped_lock lock(mutex_);
     if (!core_.set_path(poses)) {
+        plan_frame_.clear();
         throw nav2_core::InvalidPath{"LqrController could not segment path"};
     }
+    plan_frame_ = std::move(tracking_frame);
 }
 
 geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
@@ -335,19 +389,25 @@ geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
     nav2_core::GoalChecker* /*goal_checker*/)
 {
     double tf_tolerance = 0.0;
+    std::string tracking_frame;
     {
         std::scoped_lock lock(mutex_);
         if (!core_.has_path()) {
             throw nav2_core::InvalidPath{"LqrController has no active path"};
         }
         tf_tolerance = transform_tolerance_;
+        tracking_frame = plan_frame_;
     }
 
-    const std::string tracking_frame = costmap_ros_ ? costmap_ros_->getGlobalFrameID() : std::string{};
+    if (tracking_frame.empty() && costmap_ros_) {
+        tracking_frame = costmap_ros_->getGlobalFrameID();
+    }
     geometry_msgs::msg::PoseStamped tracking_pose = pose;
 
     if (!tracking_frame.empty() && !pose.header.frame_id.empty() && pose.header.frame_id != tracking_frame) {
-        if (!tf_ || !nav2_util::transformPoseInTargetFrame(pose, tracking_pose, *tf_, tracking_frame, tf_tolerance)) {
+        geometry_msgs::msg::TransformStamped tf_stamped;
+        if (!lookup_frame_transform(
+                tf_, tracking_frame, pose.header.frame_id, pose.header.stamp, tf_tolerance, tf_stamped)) {
             RCLCPP_ERROR(
                 logger_,
                 "LqrController: failed to transform robot pose from '%s' to '%s'",
@@ -357,6 +417,7 @@ geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
                 "LqrController failed to transform robot pose from '" + pose.header.frame_id + "' to '" +
                 tracking_frame + "'"};
         }
+        tf2::doTransform(pose, tracking_pose, tf_stamped);
     }
 
     const Pose2D current_pose = to_pose2d(tracking_pose.pose);
@@ -367,17 +428,53 @@ geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
 
     LqrStepResult step{};
     bool should_publish_debug = false;
+    bool check_collision = false;
+    double check_horizon_s = 0.0;
+    double check_dt = 0.05;
     {
         std::scoped_lock lock(mutex_);
         if (!core_.has_path()) {
             throw nav2_core::InvalidPath{"LqrController has no active path"};
         }
+        if (clock_) {
+            const rclcpp::Time now = clock_->now();
+            if (has_last_compute_time_) {
+                const double elapsed = (now - last_compute_time_).seconds();
+                if (elapsed > kCommandStateIdleResetSec || elapsed < 0.0) {
+                    core_.reset_command_state();
+                }
+            }
+            last_compute_time_ = now;
+            has_last_compute_time_ = true;
+        }
         step = core_.compute_command(current_pose, current_velocity);
         should_publish_debug = publish_debug_;
+        check_collision = use_collision_detection_;
+        check_horizon_s = collision_check_horizon_s_;
+        check_dt = collision_check_dt_;
     }
 
     if (!step.valid) {
         throw nav2_core::NoValidControl{"LqrController core failed to compute a valid command"};
+    }
+
+    if (check_collision &&
+        !is_command_collision_free(
+            pose, step.command.linear_x, step.command.angular_z, tf_tolerance, check_horizon_s, check_dt)) {
+        {
+            std::scoped_lock lock(mutex_);
+            core_.reset_command_state();
+        }
+        if (clock_) {
+            RCLCPP_WARN_THROTTLE(
+                logger_,
+                *clock_,
+                500,
+                "LqrController: predicted collision along commanded trajectory (vx=%.3f m/s, wz=%.3f rad/s)",
+                step.command.linear_x,
+                step.command.angular_z);
+        }
+        throw nav2_core::NoValidControl{"LqrController: predicted collision along commanded trajectory"};
     }
 
     if (should_publish_debug && debug_pub_ && debug_pub_->is_activated()) {
@@ -403,6 +500,97 @@ geometry_msgs::msg::TwistStamped LqrController::computeVelocityCommands(
     cmd_vel.twist.linear.x = step.command.linear_x;
     cmd_vel.twist.angular.z = step.command.angular_z;
     return cmd_vel;
+}
+
+bool LqrController::is_command_collision_free(
+    const geometry_msgs::msg::PoseStamped& pose,
+    double linear_x,
+    double angular_z,
+    double tf_tolerance,
+    double horizon_s,
+    double step_dt) const
+{
+    if (!costmap_ros_ || horizon_s <= 0.0 || step_dt <= 0.0) {
+        return true;
+    }
+    if (std::abs(linear_x) < 1e-4 && std::abs(angular_z) < 1e-4) {
+        return true;
+    }
+
+    const std::string costmap_frame = costmap_ros_->getGlobalFrameID();
+    geometry_msgs::msg::PoseStamped local_pose_msg = pose;
+    if (!costmap_frame.empty() && !pose.header.frame_id.empty() && pose.header.frame_id != costmap_frame) {
+        geometry_msgs::msg::TransformStamped tf_stamped;
+        if (!lookup_frame_transform(
+                tf_, costmap_frame, pose.header.frame_id, pose.header.stamp, tf_tolerance, tf_stamped)) {
+            return true;
+        }
+        tf2::doTransform(pose, local_pose_msg, tf_stamped);
+    }
+
+    nav2_costmap_2d::Costmap2D* const costmap = costmap_ros_->getCostmap();
+    if (costmap == nullptr) {
+        return true;
+    }
+
+    const auto footprint = costmap_ros_->getRobotFootprint();
+    const bool use_radius = costmap_ros_->getUseRadius();
+    const Pose2D start_pose = to_pose2d(local_pose_msg.pose);
+
+    std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> costmap_lock(*(costmap->getMutex()));
+    nav2_costmap_2d::FootprintCollisionChecker<nav2_costmap_2d::Costmap2D*> checker(costmap);
+
+    auto is_colliding = [&](const Pose2D& candidate) -> bool {
+        unsigned int mx = 0;
+        unsigned int my = 0;
+        if (!costmap->worldToMap(candidate.x, candidate.y, mx, my)) {
+            return false;
+        }
+        const double cost = checker.footprintCostAtPose(candidate.x, candidate.y, candidate.theta, footprint);
+        if (cost == static_cast<double>(nav2_costmap_2d::LETHAL_OBSTACLE)) {
+            return true;
+        }
+        return use_radius && cost == static_cast<double>(nav2_costmap_2d::INSCRIBED_INFLATED_OBSTACLE);
+    };
+
+    const bool colliding_now = is_colliding(start_pose);
+    if (!colliding_now) {
+        const int steps = std::max(1, static_cast<int>(std::ceil(horizon_s / step_dt)));
+        const double dt = horizon_s / static_cast<double>(steps);
+        Pose2D sim = start_pose;
+        for (int i = 0; i < steps; ++i) {
+            sim = step_unicycle(sim, linear_x, angular_z, dt);
+            if (is_colliding(sim)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Currently grazing an obstacle: allow escape motions that actually clear the obstacle along
+    // the commanded direction/curvature, while blocking commands that drive deeper into collision.
+    const double lin_travel = std::abs(linear_x) * horizon_s;
+    const double ang_travel = std::abs(angular_z) * horizon_s;
+    double scale = 1.0;
+    if (lin_travel > 1e-4 && lin_travel < kEscapeProbeMinLinearM) {
+        scale = std::max(scale, kEscapeProbeMinLinearM / lin_travel);
+    } else if (lin_travel <= 1e-4 && ang_travel > 1e-4 && ang_travel < kEscapeProbeMinAngularRad) {
+        scale = std::max(scale, kEscapeProbeMinAngularRad / ang_travel);
+    }
+
+    const double probe_dt = (horizon_s * scale) / static_cast<double>(kEscapeProbeSteps);
+    Pose2D sim = start_pose;
+    bool exited_collision = false;
+    for (int i = 0; i < kEscapeProbeSteps; ++i) {
+        sim = step_unicycle(sim, linear_x, angular_z, probe_dt);
+        const bool hit = is_colliding(sim);
+        if (!hit) {
+            exited_collision = true;
+        } else if (exited_collision) {
+            return false;
+        }
+    }
+    return exited_collision;
 }
 
 void LqrController::setSpeedLimit(const double& speed_limit, const bool& percentage)
@@ -473,6 +661,9 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
     LqrConfig candidate_base = base_config_;
     double candidate_tf_tolerance = transform_tolerance_;
     bool candidate_publish_debug = publish_debug_;
+    bool candidate_use_collision_detection = use_collision_detection_;
+    double candidate_collision_horizon = collision_check_horizon_s_;
+    double candidate_collision_dt = collision_check_dt_;
     bool core_changed = false;
 
     const std::string prefix = plugin_name_ + ".";
@@ -579,6 +770,29 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
                 return result;
             }
             core_changed = true;
+        } else if (suffix == "curvature_wz_fraction") {
+            if (!read_double_param(candidate_base.curvature_wz_fraction)) {
+                return result;
+            }
+            core_changed = true;
+        } else if (suffix == "curvature_preview_dist") {
+            if (!read_double_param(candidate_base.curvature_preview_dist)) {
+                return result;
+            }
+            core_changed = true;
+        } else if (suffix == "prediction_horizon_s") {
+            if (!read_double_param(candidate_base.prediction_horizon_s)) {
+                return result;
+            }
+            core_changed = true;
+        } else if (suffix == "enable_angular_slew_limit") {
+            if (type != rclcpp::ParameterType::PARAMETER_BOOL) {
+                result.successful = false;
+                result.reason = full_name + " must be a bool";
+                return result;
+            }
+            candidate_base.enable_angular_slew_limit = param.as_bool();
+            core_changed = true;
         } else if (suffix == "cusp_tolerance") {
             if (!read_double_param(candidate_base.cusp_tolerance)) {
                 return result;
@@ -594,6 +808,11 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
                 return result;
             }
             core_changed = true;
+        } else if (suffix == "yaw_rate_lag_threshold") {
+            if (!read_double_param(candidate_base.yaw_rate_lag_threshold)) {
+                return result;
+            }
+            core_changed = true;
         } else if (suffix == "goal_heading_kp") {
             if (!read_double_param(candidate_base.goal_heading_kp)) {
                 return result;
@@ -601,6 +820,26 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
             core_changed = true;
         } else if (suffix == "xy_goal_tolerance") {
             if (!read_double_param(candidate_base.xy_goal_tolerance)) {
+                return result;
+            }
+            core_changed = true;
+        } else if (suffix == "heading_align_enter_rad") {
+            if (!read_double_param(candidate_base.heading_align_enter_rad)) {
+                return result;
+            }
+            core_changed = true;
+        } else if (suffix == "heading_align_exit_rad") {
+            if (!read_double_param(candidate_base.heading_align_exit_rad)) {
+                return result;
+            }
+            core_changed = true;
+        } else if (suffix == "min_in_place_angular_vel") {
+            if (!read_double_param(candidate_base.min_in_place_angular_vel)) {
+                return result;
+            }
+            core_changed = true;
+        } else if (suffix == "min_reversal_segment_length") {
+            if (!read_double_param(candidate_base.min_reversal_segment_length)) {
                 return result;
             }
             core_changed = true;
@@ -656,6 +895,31 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
                 return result;
             }
             candidate_publish_debug = param.as_bool();
+        } else if (suffix == "use_collision_detection") {
+            if (type != rclcpp::ParameterType::PARAMETER_BOOL) {
+                result.successful = false;
+                result.reason = full_name + " must be a bool";
+                return result;
+            }
+            candidate_use_collision_detection = param.as_bool();
+        } else if (suffix == "collision_check_horizon_s") {
+            if (!read_double_param(candidate_collision_horizon)) {
+                return result;
+            }
+            if (!std::isfinite(candidate_collision_horizon) || candidate_collision_horizon < 0.0) {
+                result.successful = false;
+                result.reason = full_name + " must be finite and non-negative";
+                return result;
+            }
+        } else if (suffix == "collision_check_dt") {
+            if (!read_double_param(candidate_collision_dt)) {
+                return result;
+            }
+            if (!std::isfinite(candidate_collision_dt) || candidate_collision_dt <= 0.0) {
+                result.successful = false;
+                result.reason = full_name + " must be finite and positive";
+                return result;
+            }
         }
     }
 
@@ -680,6 +944,9 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
 
     transform_tolerance_ = candidate_tf_tolerance;
     publish_debug_ = candidate_publish_debug;
+    use_collision_detection_ = candidate_use_collision_detection;
+    collision_check_horizon_s_ = candidate_collision_horizon;
+    collision_check_dt_ = candidate_collision_dt;
     return result;
 }
 

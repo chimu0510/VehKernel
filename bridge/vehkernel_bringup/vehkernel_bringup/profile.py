@@ -860,120 +860,6 @@ def _format_polygon(points: list[tuple[float, float]] | tuple[tuple[float, float
     return f"[{pts_str}]"
 
 
-def _expand_polygon(
-    polygon: tuple[tuple[float, float], ...],
-    *,
-    front: float,
-    rear: float,
-    side: float,
-) -> str:
-    """Expand a base_link footprint polygon outward along +x (front), -x (rear), and +/-y (sides)."""
-    xs = [x for x, _ in polygon]
-    ys = [y for _, y in polygon]
-    cx = 0.5 * (min(xs) + max(xs))
-    cy = 0.5 * (min(ys) + max(ys))
-    expanded: list[tuple[float, float]] = []
-    for x, y in polygon:
-        if x > cx:
-            nx = round(x + front, 6)
-        elif x < cx:
-            nx = round(x - rear, 6)
-        else:
-            nx = round(x, 6)
-        if y > cy:
-            ny = round(y + side, 6)
-        elif y < cy:
-            ny = round(y - side, 6)
-        else:
-            ny = round(y, 6)
-        expanded.append((nx, ny))
-    return _format_polygon(expanded)
-
-
-def _build_lqr_collision_monitor_params(profile: VehicleProfile) -> dict[str, Any]:
-    """Build nav2_collision_monitor polygon/circle and sensor source params for controller='lqr'."""
-    if profile.footprint.polygon is not None:
-        stop_zone: dict[str, Any] = {
-            "type": "polygon",
-            "points": _expand_polygon(profile.footprint.polygon, front=0.02, rear=0.02, side=0.02),
-            "action_type": "stop",
-            "min_points": 4,
-            "visualize": True,
-            "enabled": True,
-        }
-        slowdown_zone: dict[str, Any] = {
-            "type": "polygon",
-            "points": _expand_polygon(profile.footprint.polygon, front=0.25, rear=0.08, side=0.08),
-            "action_type": "slowdown",
-            "slowdown_ratio": 0.4,
-            "min_points": 4,
-            "visualize": True,
-            "enabled": True,
-        }
-    else:
-        assert profile.footprint.radius is not None
-        radius = profile.footprint.radius
-        stop_zone = {
-            "type": "circle",
-            "radius": round(radius + 0.02, 6),
-            "action_type": "stop",
-            "min_points": 4,
-            "visualize": True,
-            "enabled": True,
-        }
-        slowdown_zone = {
-            "type": "circle",
-            "radius": round(radius + 0.20, 6),
-            "action_type": "slowdown",
-            "slowdown_ratio": 0.4,
-            "min_points": 4,
-            "visualize": True,
-            "enabled": True,
-        }
-
-    voxel_min_z, voxel_max_z = _voxel_z_bounds(profile.footprint.base_height)
-    source_names: list[str] = []
-    sources: dict[str, Any] = {}
-    for sensor in profile.sensors:
-        if "obstacle" not in sensor.roles:
-            continue
-        s_class = sensor.descriptor.sensor_class
-        if s_class == "lidar_2d":
-            source_names.append(sensor.name)
-            sources[sensor.name] = {
-                "type": "scan",
-                "topic": f"/{sensor.name}/scan",
-                "enabled": True,
-            }
-        elif s_class in ("depth_camera", "lidar_3d", "radar"):
-            source_names.append(sensor.name)
-            sources[sensor.name] = {
-                "type": "pointcloud",
-                "topic": f"/{sensor.name}/points",
-                "min_height": voxel_min_z,
-                "max_height": voxel_max_z,
-                "enabled": True,
-            }
-
-    cm_params: dict[str, Any] = {
-        "polygons": ["FootprintStop", "FootprintSlowdown"],
-        "FootprintStop": stop_zone,
-        "FootprintSlowdown": slowdown_zone,
-    }
-    if source_names:
-        cm_params["observation_sources"] = source_names
-        cm_params.update(sources)
-    else:
-        # rcl_yaml_param_parser rejects an untyped empty list []; keep the base scan source disabled.
-        cm_params["observation_sources"] = ["scan"]
-        cm_params["scan"] = {
-            "type": "scan",
-            "topic": "scan",
-            "enabled": False,
-        }
-    return cm_params
-
-
 def _build_observation_layers(
     sensors: tuple[SensorSpec, ...],
     base_height: float,
@@ -1126,8 +1012,6 @@ def generate_nav2_overlay(
                 "ax_max": lim.acc_lim_x,
                 "ax_min": lim.decel_lim_x,
                 "az_max": lim.acc_lim_theta,
-                "rotate_to_heading_angular_vel": lim.max_vel_theta,
-                "max_angular_accel": lim.acc_lim_theta,
             },
         }
     else:
@@ -1171,14 +1055,11 @@ def generate_nav2_overlay(
             }
         },
     }
-    collision_monitor_params: dict[str, Any] = {}
-    if ctrl == "lqr":
-        collision_monitor_params.update(_build_lqr_collision_monitor_params(profile))
     if is_rtabmap:
-        collision_monitor_params["odom_frame_id"] = "icp_odom"
-    if collision_monitor_params:
         overlay["collision_monitor"] = {
-            "ros__parameters": collision_monitor_params,
+            "ros__parameters": {
+                "odom_frame_id": "icp_odom",
+            }
         }
 
     if user_overrides:
