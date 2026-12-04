@@ -30,7 +30,8 @@ constexpr double kHoldStopZeroAngularVelMps = 0.05;
         std::isfinite(config.control_dt) && std::isfinite(config.vx_max) && std::isfinite(config.vx_min) &&
         std::isfinite(config.wz_max) && std::isfinite(config.ax_max) && std::isfinite(config.ax_min) &&
         std::isfinite(config.az_max) && std::isfinite(config.q_lateral) && std::isfinite(config.q_heading) &&
-        std::isfinite(config.r_angular) && std::isfinite(config.v_min_lqr) &&
+        std::isfinite(config.r_angular) && std::isfinite(config.gain_schedule_ref_speed) &&
+        std::isfinite(config.v_min_lqr) &&
         std::isfinite(config.min_approach_linear_velocity) && std::isfinite(config.max_lateral_accel) &&
         std::isfinite(config.min_turning_radius) && std::isfinite(config.curvature_wz_fraction) &&
         std::isfinite(config.curvature_preview_dist) && std::isfinite(config.prediction_horizon_s) &&
@@ -53,7 +54,8 @@ constexpr double kHoldStopZeroAngularVelMps = 0.05;
     if (config.wz_max <= 0.0 || config.ax_max <= 0.0 || config.ax_min >= 0.0 || config.az_max <= 0.0) {
         return false;
     }
-    if (config.q_lateral <= 0.0 || config.q_heading <= 0.0 || config.r_angular <= 0.0) {
+    if (config.q_lateral <= 0.0 || config.q_heading <= 0.0 || config.r_angular <= 0.0 ||
+        config.gain_schedule_ref_speed < 0.0) {
         return false;
     }
     if (config.v_min_lqr <= 0.0 || config.min_approach_linear_velocity < 0.0) {
@@ -428,8 +430,13 @@ bool GainTable::build(const LqrConfig& config)
 
     for (std::size_t i = 0; i < bins; ++i) {
         const double speed = (i + 1 == bins) ? v_max : (v_min + (step * static_cast<double>(i)));
+        double r_eff = config.r_angular;
+        if (config.gain_schedule_ref_speed > 0.0) {
+            const double ratio = std::max(speed, config.gain_schedule_ref_speed) / speed;
+            r_eff *= ratio * ratio;
+        }
         const DareSolution sol =
-            solve_dare_2x2(speed, config.control_dt, config.q_lateral, config.q_heading, config.r_angular);
+            solve_dare_2x2(speed, config.control_dt, config.q_lateral, config.q_heading, r_eff);
         if (!sol.converged) {
             return false;
         }
@@ -439,6 +446,7 @@ bool GainTable::build(const LqrConfig& config)
     min_speed_ = v_min;
     max_speed_ = v_max;
     speed_step_ = step;
+    scale_below_min_speed_ = (config.gain_schedule_ref_speed > 0.0);
     gains_ = std::move(next_gains);
     return true;
 }
@@ -448,11 +456,19 @@ LqrGains GainTable::lookup(double speed_magnitude) const noexcept
     if (gains_.empty()) {
         return LqrGains{};
     }
+    const double abs_v = std::abs(speed_magnitude);
+    if (scale_below_min_speed_ && min_speed_ > 0.0 && abs_v < min_speed_) {
+        const double scale = abs_v / min_speed_;
+        return LqrGains{
+            .k_y = gains_.front().k_y * scale,
+            .k_theta = gains_.front().k_theta * scale,
+        };
+    }
     if (gains_.size() == 1 || speed_step_ <= 1e-12) {
         return gains_.front();
     }
 
-    const double v = std::clamp(std::abs(speed_magnitude), min_speed_, max_speed_);
+    const double v = std::clamp(abs_v, min_speed_, max_speed_);
     const double pos = (v - min_speed_) / speed_step_;
     const std::size_t max_lo = gains_.size() - 2;
     const auto lo = std::min(max_lo, static_cast<std::size_t>(pos));

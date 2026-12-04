@@ -23,6 +23,7 @@ controller_server:
       q_lateral: 14.0
       q_heading: 5.0
       r_angular: 1.0
+      gain_schedule_ref_speed: 0.50
       v_min_lqr: 0.12
       min_approach_linear_velocity: 0.10
       max_lateral_accel: 0.30

@@ -176,6 +176,7 @@ void LqrController::configure(
     load_double("q_lateral", config.q_lateral);
     load_double("q_heading", config.q_heading);
     load_double("r_angular", config.r_angular);
+    load_double("gain_schedule_ref_speed", config.gain_schedule_ref_speed);
     load_double("v_min_lqr", config.v_min_lqr);
     load_double("min_approach_linear_velocity", config.min_approach_linear_velocity);
     load_double("max_lateral_accel", config.max_lateral_accel);
@@ -279,7 +280,7 @@ void LqrController::configure(
     RCLCPP_INFO(
         logger_,
         "Configured LqrController '%s' (dt=%.4f s, vx=[%.2f, %.2f] m/s, wz_max=%.2f rad/s, "
-        "Q=diag(%.2f, %.2f), R=%.2f, bins=%zu, publish_debug=%s)",
+        "Q=diag(%.2f, %.2f), R=%.2f, v_ref=%.2f m/s, bins=%zu, publish_debug=%s)",
         plugin_name_.c_str(),
         config.control_dt,
         config.vx_min,
@@ -288,6 +289,7 @@ void LqrController::configure(
         config.q_lateral,
         config.q_heading,
         config.r_angular,
+        config.gain_schedule_ref_speed,
         config.gain_table_bins,
         publish_debug ? "true" : "false");
 }
@@ -1026,6 +1028,11 @@ rcl_interfaces::msg::SetParametersResult LqrController::dynamic_parameters_callb
             core_changed = true;
         } else if (suffix == "r_angular") {
             if (!read_double_param(candidate_base.r_angular)) {
+                return result;
+            }
+            core_changed = true;
+        } else if (suffix == "gain_schedule_ref_speed") {
+            if (!read_double_param(candidate_base.gain_schedule_ref_speed)) {
                 return result;
             }
             core_changed = true;

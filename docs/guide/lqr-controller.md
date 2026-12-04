@@ -74,9 +74,13 @@ $$A(v) = \begin{bmatrix} 1 & v\, T_s \\ 0 & 1 \end{bmatrix}, \qquad B = \begin{b
 
 Minimizing the infinite-horizon quadratic cost
 
-$$J = \sum_{k=0}^{\infty} \left( q_y\, e_{y,k}^2 + q_\theta\, e_{\theta,k}^2 + r_\omega\, \Delta\omega_k^2 \right)$$
+$$J = \sum_{k=0}^{\infty} \left( q_y\, e_{y,k}^2 + q_\theta\, e_{\theta,k}^2 + R_{\text{eff}}(|v|)\, \omega_{\text{fb},k}^2 \right)$$
 
-produces the optimal feedback gain $K(|v|) = [k_y(|v|),\; k_\theta(|v|)]$ via the 2×2 discrete-time algebraic Riccati equation (DARE). At `configure()` (and on dynamic parameter changes), `GainTable` solves the DARE across `gain_table_bins` uniform speeds in $[v_{\min,\text{lqr}}, \max(|v_{\max}|, |v_{\min}|)]$. At runtime, each 20 Hz tick performs an $O(1)$ linear interpolation with zero heap allocations.
+produces the optimal feedback gain $K(|v|) = [k_y(|v|),\; k_\theta(|v|)]$ via the 2×2 discrete-time algebraic Riccati equation (DARE). When `gain_schedule_ref_speed` ($v_{\text{ref}} > 0$) is configured (`0.50 m/s` in `lqr.yaml`), `GainTable` scales the steering-effort weight by
+
+$$R_{\text{eff}}(|v|) = r_\omega \left(\frac{\max(|v|,\, v_{\text{ref}})}{|v|}\right)^2$$
+
+and linearly tapers $[k_y, k_\theta]$ from `v_min_lqr` down to zero for $|v| < v_{\min,\text{lqr}}$. For $|v| \le v_{\text{ref}}$, this yields **spatial-domain speed invariance**: $k_y(|v|) \propto |v|$ and $k_\theta(|v|) \propto |v|$, keeping spatial stiffness $k_y / |v|$ and damping ratio $\zeta$ constant across speed so slowing down never tightens turning radius $R = v/\omega$ or amplifies low-speed steering jerk. For $|v| > v_{\text{ref}}$, $R_{\text{eff}} = r_\omega$ caps high-speed bandwidth cleanly (setting `gain_schedule_ref_speed: 0.0` restores classic constant-$R$ DARE). At `configure()` (and on dynamic parameter changes), `GainTable` solves the DARE across `gain_table_bins` uniform speeds in $[v_{\min,\text{lqr}}, \max(|v_{\max}|, |v_{\min}|)]$. At runtime, each 20 Hz tick performs an $O(1)$ linear interpolation with zero heap allocations.
 
 The steering law combines **curvature feedforward** with **gain-scheduled feedback**:
 
@@ -139,6 +143,7 @@ The closed-loop poles depend only on the **ratios** $q_y / r_\omega$ and $q_\the
 | `q_lateral` | `14.0` | `15.0` | 1/m² | Yes | Cross-track error weight $q_y$. Raising `q_lateral` pulls the vehicle back onto the centerline faster (increases natural frequency $\omega_n$), but excessive values induce weaving when actuator lag is present. Typical range: `6.0–20.0`. |
 | `q_heading` | `5.0` | `3.0` | 1/rad² | Yes | Heading error weight $q_\theta$. Acts primarily as **damping** ($\zeta$) for the lateral loop because $\dot{e}_y = v\, e_\theta$. Raising `q_heading` relative to `q_lateral` damps oscillations and prevents S-curve overshoot. Typical range: `2.0–8.0`. |
 | `r_angular` | `1.0` | `1.0` | s²/rad² | Yes | Steering effort weight $r_\omega$. Raising `r_angular` softens both $k_y$ and $k_\theta$ simultaneously, increasing phase margin at the cost of slower convergence. Keep at `1.0` and tune `q_lateral` / `q_heading`. |
+| `gain_schedule_ref_speed` | `0.50` | `0.0` | m/s | Yes | Spatial-domain gain scheduling reference speed $v_{\text{ref}}$. When `> 0.0`, `GainTable` solves DARE with $R_{\text{eff}}(\|v\|) = r_\omega (\max(\|v\|, v_{\text{ref}}) / \|v\|)^2$ and linearly tapers gains to zero below `v_min_lqr`, preserving constant spatial stiffness $k_y / \|v\|$ and damping ratio $\zeta$ across speed. `0.0` disables scaling (classic constant-$R$ DARE). |
 | `v_min_lqr` | `0.12` | `0.08` | m/s | Yes | Lower speed bound of the gain-scheduling table and speed floor for error/lag slowdowns. Prevents DARE gains from blowing up as $v \to 0$ and keeps the robot above tire static friction. |
 | `gain_table_bins` | `32` | `32` | count | Yes | Number of uniform speed grid points in $[v_{\min,\text{lqr}}, v_{\max}]$ pre-solved at configure time (`>= 2`). `32` yields negligible interpolation error. |
 | `enable_curvature_feedforward` | `true` | `true` | bool | Yes | Enables $\omega_{\text{ff}} = v_{\text{cmd}}\kappa_{\text{ref}}$. Keep `true` in production; set `false` only for controlled A/B benchmarking. |

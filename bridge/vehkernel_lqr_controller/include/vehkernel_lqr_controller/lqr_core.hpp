@@ -42,6 +42,12 @@ struct LqrConfig {
     double q_heading{3.0};
     double r_angular{1.0};
 
+    // Spatial-domain gain scheduling reference speed v_ref (m/s).
+    // 0.0 disables speed-scaled R (classic constant-R DARE).
+    // When > 0.0, GainTable solves DARE with R_eff(v) = r_angular * (max(|v|, v_ref) / |v|)^2
+    // and linearly tapers gains to zero below v_min_lqr.
+    double gain_schedule_ref_speed{0.0};
+
     // Gain-scheduling lower speed floor (m/s) and goal/cusp approach speed floor (m/s).
     double v_min_lqr{0.08};
     double min_approach_linear_velocity{0.05};
@@ -213,6 +219,7 @@ private:
     double min_speed_{0.0};
     double max_speed_{0.0};
     double speed_step_{0.0};
+    bool scale_below_min_speed_{false};
     std::vector<LqrGains> gains_{};
 };
 

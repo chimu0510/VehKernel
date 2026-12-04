@@ -221,6 +221,95 @@ TEST(GainTableTest, LinearInterpolationAndEndpointClamping)
     EXPECT_NEAR(g_mid.k_theta, exact.gains.k_theta, 1e-3);
 }
 
+TEST(GainTableTest, SpatialGainSchedulingScalesProportionallyWithSpeed)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.70;
+    cfg.vx_min = -0.30;
+    cfg.v_min_lqr = 0.10;
+    cfg.q_lateral = 14.0;
+    cfg.q_heading = 5.0;
+    cfg.r_angular = 1.0;
+    cfg.gain_schedule_ref_speed = 0.50;
+    cfg.gain_table_bins = 61;  // 0.01 m/s grid: 0.15, 0.25, 0.35, 0.50, 0.65 are exact bins.
+
+    GainTable table;
+    ASSERT_TRUE(table.build(cfg));
+
+    const LqrGains g_ref = table.lookup(0.50);
+    const double ref_stiffness = g_ref.k_y / 0.50;
+    const double ref_ktheta_over_v = g_ref.k_theta / 0.50;
+    const double ref_zeta = g_ref.k_theta / (2.0 * std::sqrt(g_ref.k_y * 0.50));
+
+    // For |v| <= v_ref, k_y(v) and k_theta(v) scale proportionally with v (constant spatial
+    // stiffness k_y / v and constant damping ratio zeta within discrete-time tolerance).
+    for (const double v : {0.15, 0.25, 0.35}) {
+        const LqrGains g = table.lookup(v);
+        const double stiffness = g.k_y / v;
+        const double ktheta_over_v = g.k_theta / v;
+        const double zeta = g.k_theta / (2.0 * std::sqrt(g.k_y * v));
+        EXPECT_NEAR(stiffness, ref_stiffness, 0.08 * ref_stiffness);
+        EXPECT_NEAR(ktheta_over_v, ref_ktheta_over_v, 0.08 * ref_ktheta_over_v);
+        EXPECT_NEAR(zeta, ref_zeta, 0.03 * ref_zeta);
+    }
+
+    // At v == v_ref, R_eff == r_angular (matches constant-R DARE).
+    const DareSolution exact_ref =
+        solve_dare_2x2(0.50, cfg.control_dt, cfg.q_lateral, cfg.q_heading, cfg.r_angular);
+    ASSERT_TRUE(exact_ref.converged);
+    EXPECT_NEAR(g_ref.k_y, exact_ref.gains.k_y, 1e-12);
+    EXPECT_NEAR(g_ref.k_theta, exact_ref.gains.k_theta, 1e-12);
+
+    // For v > v_ref, R_eff is capped at r_angular (matches constant-R DARE).
+    const double v_high = 0.65;
+    const LqrGains g_high = table.lookup(v_high);
+    const DareSolution exact_high =
+        solve_dare_2x2(v_high, cfg.control_dt, cfg.q_lateral, cfg.q_heading, cfg.r_angular);
+    ASSERT_TRUE(exact_high.converged);
+    EXPECT_NEAR(g_high.k_y, exact_high.gains.k_y, 1e-12);
+    EXPECT_NEAR(g_high.k_theta, exact_high.gains.k_theta, 1e-12);
+
+    // Negative or non-finite gain_schedule_ref_speed must fail validation.
+    LqrConfig invalid_neg = cfg;
+    invalid_neg.gain_schedule_ref_speed = -0.1;
+    EXPECT_FALSE(table.build(invalid_neg));
+
+    LqrConfig invalid_nan = cfg;
+    invalid_nan.gain_schedule_ref_speed = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(table.build(invalid_nan));
+}
+
+TEST(GainTableTest, SubMinSpeedLinearTaperWhenGainScheduled)
+{
+    LqrConfig cfg{};
+    cfg.vx_max = 0.60;
+    cfg.vx_min = -0.30;
+    cfg.v_min_lqr = 0.12;
+    cfg.gain_schedule_ref_speed = 0.50;
+    cfg.gain_table_bins = 32;
+
+    GainTable table;
+    ASSERT_TRUE(table.build(cfg));
+
+    const LqrGains at_zero = table.lookup(0.0);
+    EXPECT_DOUBLE_EQ(at_zero.k_y, 0.0);
+    EXPECT_DOUBLE_EQ(at_zero.k_theta, 0.0);
+
+    const LqrGains at_min = table.lookup(0.12);
+    const LqrGains at_half = table.lookup(0.06);
+    EXPECT_NEAR(at_half.k_y, 0.5 * at_min.k_y, 1e-12);
+    EXPECT_NEAR(at_half.k_theta, 0.5 * at_min.k_theta, 1e-12);
+
+    const LqrGains at_neg_half = table.lookup(-0.06);
+    EXPECT_NEAR(at_neg_half.k_y, 0.5 * at_min.k_y, 1e-12);
+    EXPECT_NEAR(at_neg_half.k_theta, 0.5 * at_min.k_theta, 1e-12);
+
+    const LqrGains at_quarter = table.lookup(0.03);
+    EXPECT_NEAR(at_quarter.k_y, 0.25 * at_min.k_y, 1e-12);
+    EXPECT_NEAR(at_quarter.k_theta, 0.25 * at_min.k_theta, 1e-12);
+}
+
 TEST(PathSegmenterTest, SplitsMultiCuspPathAtExactIndices)
 {
     // Segment 0: Forward straight (0..20), length 1.0 m.
@@ -1315,6 +1404,59 @@ TEST(LqrControllerCoreTest, ObstacleHoldPreservesCurvatureWhileBrakingAndZeroesW
     }
     EXPECT_NEAR(res.command.linear_x, 0.0, 1e-6);
     EXPECT_NEAR(res.command.angular_z, 0.0, 1e-6);
+}
+
+TEST(LqrControllerCoreTest, SpatialGainSchedulingReducesLowSpeedFeedbackEffort)
+{
+    auto run_tracking = [](double vx_max, double gain_schedule_ref_speed) {
+        LqrConfig cfg{};
+        cfg.control_dt = 0.05;
+        cfg.vx_max = vx_max;
+        cfg.vx_min = -0.30;
+        cfg.wz_max = 1.50;
+        cfg.ax_max = 1.00;
+        cfg.ax_min = -1.00;
+        cfg.q_lateral = 14.0;
+        cfg.q_heading = 5.0;
+        cfg.r_angular = 1.0;
+        cfg.gain_schedule_ref_speed = gain_schedule_ref_speed;
+        cfg.v_min_lqr = 0.12;
+        cfg.enable_angular_slew_limit = false;
+        cfg.xy_goal_tolerance = 0.10;
+
+        LqrControllerCore controller;
+        EXPECT_TRUE(controller.configure(cfg));
+        const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 4.0, 0.05, false);
+        EXPECT_TRUE(controller.set_path(path));
+
+        Pose2D pose{0.0, 0.10, 0.0};
+        Velocity2D vel{vx_max, 0.0};
+        double peak_abs_w_fb = 0.0;
+        LqrStepResult last{};
+        for (int step = 0; step < 300; ++step) {
+            last = controller.compute_command(pose, vel);
+            EXPECT_TRUE(last.valid);
+            peak_abs_w_fb = std::max(peak_abs_w_fb, std::abs(last.debug.w_fb));
+            vel = Velocity2D{last.command.linear_x, last.command.angular_z};
+            pose = step_unicycle(pose, vel.linear_x, vel.angular_z, cfg.control_dt);
+            if (pose.x >= 3.5) {
+                break;
+            }
+        }
+        return std::pair<double, LqrDebugState>{peak_abs_w_fb, last.debug};
+    };
+
+    const auto [peak_wfb_const_low, end_const_low] = run_tracking(0.15, 0.0);
+    const auto [peak_wfb_spatial_low, end_spatial_low] = run_tracking(0.15, 0.50);
+    const auto [peak_wfb_spatial_cruise, end_spatial_cruise] = run_tracking(0.50, 0.50);
+
+    EXPECT_LT(peak_wfb_spatial_low, 0.5 * peak_wfb_const_low);
+    EXPECT_LT(std::abs(end_spatial_low.e_y), 0.01);
+    EXPECT_LT(std::abs(end_spatial_low.e_theta), 0.02);
+    EXPECT_LT(std::abs(end_spatial_cruise.e_y), 0.01);
+    EXPECT_LT(std::abs(end_spatial_cruise.e_theta), 0.02);
+    (void)end_const_low;
+    (void)peak_wfb_spatial_cruise;
 }
 
 }  // namespace

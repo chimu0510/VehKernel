@@ -705,6 +705,7 @@ def test_nav2_base_transform_tolerances() -> None:
     params_path = _PKG_ROOT / "params" / "nav2_base.yaml"
     data = yaml.safe_load(params_path.read_text(encoding="utf-8"))
     assert "FollowPath" not in data["controller_server"]["ros__parameters"]
+    assert data["local_costmap"]["local_costmap"]["ros__parameters"]["inflation_layer"]["inflation_radius"] == 0.65
 
     rpp_data = yaml.safe_load((_PKG_ROOT / "params" / "controllers" / "rpp.yaml").read_text(encoding="utf-8"))
     rpp_cs = rpp_data["controller_server"]["ros__parameters"]
@@ -752,6 +753,7 @@ def test_nav2_base_transform_tolerances() -> None:
     assert lqr_follow["q_lateral"] == 14.0
     assert lqr_follow["q_heading"] == 5.0
     assert lqr_follow["r_angular"] == 1.0
+    assert lqr_follow["gain_schedule_ref_speed"] == 0.50
     assert lqr_follow["v_min_lqr"] == 0.12
     assert lqr_follow["min_approach_linear_velocity"] == 0.10
     assert lqr_follow["max_lateral_accel"] == 0.30
