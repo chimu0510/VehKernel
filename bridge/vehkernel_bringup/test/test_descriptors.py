@@ -715,6 +715,10 @@ def test_nav2_base_transform_tolerances() -> None:
     assert rpp_follow["allow_reversing"] is True
     assert rpp_follow["use_rotate_to_heading"] is False
     assert rpp_follow["use_velocity_scaled_lookahead_dist"] is True
+    assert rpp_follow["min_lookahead_dist"] == 0.30
+    assert rpp_follow["lookahead_time"] == 1.5
+    assert rpp_follow["use_cost_regulated_linear_velocity_scaling"] is False
+    assert rpp_follow["regulated_linear_scaling_min_radius"] == 0.60
     assert rpp_follow["max_allowed_time_to_collision_up_to_carrot"] == 0.50
 
     mppi_data = yaml.safe_load((_PKG_ROOT / "params" / "controllers" / "mppi.yaml").read_text(encoding="utf-8"))
@@ -727,9 +731,12 @@ def test_nav2_base_transform_tolerances() -> None:
     assert mppi_follow["model_dt"] == 0.1
     assert mppi_follow["time_steps"] == 25
     assert mppi_follow["batch_size"] == 600
-    assert mppi_follow["vx_std"] == 0.20
+    assert mppi_follow["vx_std"] == 0.10
+    assert mppi_follow["wz_std"] == 0.20
+    assert mppi_follow["temperature"] == 0.55
     assert mppi_follow["visualize"] is False
     assert mppi_follow["PreferForwardCritic"]["cost_weight"] == 1.0
+    assert mppi_follow["CostCritic"]["trajectory_point_step"] == 1
     assert mppi_follow["PathAlignCritic"]["offset_from_furthest"] == 4
     assert mppi_follow["PathAlignCritic"]["use_path_orientations"] is True
     assert mppi_follow["PathAngleCritic"]["mode"] == 2
@@ -742,8 +749,8 @@ def test_nav2_base_transform_tolerances() -> None:
     lqr_follow = lqr_cs["FollowPath"]
     assert lqr_follow["plugin"] == "vehkernel_lqr_controller::LqrController"
     assert "primary_controller" not in lqr_follow
-    assert lqr_follow["q_lateral"] == 10.0
-    assert lqr_follow["q_heading"] == 4.0
+    assert lqr_follow["q_lateral"] == 14.0
+    assert lqr_follow["q_heading"] == 5.0
     assert lqr_follow["r_angular"] == 1.0
     assert lqr_follow["v_min_lqr"] == 0.12
     assert lqr_follow["min_approach_linear_velocity"] == 0.10
@@ -751,7 +758,7 @@ def test_nav2_base_transform_tolerances() -> None:
     assert lqr_follow["min_turning_radius"] == 0.30
     assert lqr_follow["curvature_wz_fraction"] == 0.65
     assert lqr_follow["curvature_preview_dist"] == 0.45
-    assert lqr_follow["prediction_horizon_s"] == 0.25
+    assert lqr_follow["prediction_horizon_s"] == 0.20
     assert lqr_follow["enable_angular_slew_limit"] is False
     assert lqr_follow["cusp_tolerance"] == 0.08
     assert lqr_follow["min_reversal_segment_length"] == 0.08
@@ -763,8 +770,14 @@ def test_nav2_base_transform_tolerances() -> None:
     assert lqr_follow["heading_align_exit_rad"] == 0.25
     assert lqr_follow["min_in_place_angular_vel"] == 0.25
     assert lqr_follow["use_collision_detection"] is True
+    assert lqr_follow["use_dynamic_speed_regulation"] is True
     assert lqr_follow["collision_check_horizon_s"] == 0.50
     assert lqr_follow["collision_check_dt"] == 0.05
+    assert lqr_follow["obstacle_probe_horizon_s"] == 0.90
+    assert lqr_follow["braking_lag_time_s"] == 0.50
+    assert lqr_follow["braking_cell_margin_m"] == 0.025
+    assert lqr_follow["min_regulated_linear_vel"] == 0.05
+    assert lqr_follow["obstacle_stop_grace_s"] == 1.2
     assert lqr_follow["gain_table_bins"] == 32
     assert lqr_follow["curvature_window"] == 5
     assert lqr_follow["transform_tolerance"] == 0.25

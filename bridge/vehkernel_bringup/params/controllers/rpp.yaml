@@ -11,8 +11,10 @@ controller_server:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       desired_linear_vel: 0.5
       lookahead_dist: 0.45
-      min_lookahead_dist: 0.35
+      min_lookahead_dist: 0.30
       max_lookahead_dist: 0.65
+      # Keep lookahead_time at 1.5 s until C50C MCU inner-loop lag is tightened (<= 100 ms);
+      # lowering it on the 260 ms plant drops phase margin below 30 deg.
       lookahead_time: 1.5
       rotate_to_heading_angular_vel: 1.0
       transform_tolerance: 0.25
@@ -22,7 +24,8 @@ controller_server:
       use_collision_detection: true
       max_allowed_time_to_collision_up_to_carrot: 0.50
       use_regulated_linear_velocity_scaling: true
-      use_cost_regulated_linear_velocity_scaling: true
+      # Disabled because local_costmap disables inflation_layer for polygon footprints (binary 0/254 cost).
+      use_cost_regulated_linear_velocity_scaling: false
       regulated_linear_scaling_min_radius: 0.60
       regulated_linear_scaling_min_speed: 0.15
       # allow_reversing and use_rotate_to_heading are mutually exclusive in Nav2 RPP;

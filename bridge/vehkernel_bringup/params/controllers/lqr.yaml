@@ -20,8 +20,8 @@ controller_server:
       ax_min: -1.0
       az_max: 2.0
       # Discrete-time Frenet LQR weights + curvature feedforward + delay compensation
-      q_lateral: 10.0
-      q_heading: 4.0
+      q_lateral: 14.0
+      q_heading: 5.0
       r_angular: 1.0
       v_min_lqr: 0.12
       min_approach_linear_velocity: 0.10
@@ -29,7 +29,7 @@ controller_server:
       min_turning_radius: 0.30
       curvature_wz_fraction: 0.65
       curvature_preview_dist: 0.45
-      prediction_horizon_s: 0.25
+      prediction_horizon_s: 0.20
       # Nav2 velocity_smoother enforces the vehicle's acc_lim_theta downstream; disabling
       # internal angular slew clamping avoids double slew-limiting phase lag.
       enable_angular_slew_limit: false
@@ -43,10 +43,16 @@ controller_server:
       heading_align_enter_rad: 0.65
       heading_align_exit_rad: 0.25
       min_in_place_angular_vel: 0.25
-      # Directional forward-rollout collision check in the ROS2 adapter (allows reverse escape)
+      # Directional forward-rollout collision check and 4-stage escape-safe dynamic speed regulation
       use_collision_detection: true
+      use_dynamic_speed_regulation: true
       collision_check_horizon_s: 0.50
       collision_check_dt: 0.05
+      obstacle_probe_horizon_s: 0.90
+      braking_lag_time_s: 0.50
+      braking_cell_margin_m: 0.025
+      min_regulated_linear_vel: 0.05
+      obstacle_stop_grace_s: 1.2
       gain_table_bins: 32
       curvature_window: 5
       transform_tolerance: 0.25

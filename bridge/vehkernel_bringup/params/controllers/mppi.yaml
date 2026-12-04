@@ -15,8 +15,8 @@ controller_server:
       time_steps: 25
       model_dt: 0.1
       batch_size: 600
-      vx_std: 0.20
-      wz_std: 0.35
+      vx_std: 0.10
+      wz_std: 0.20
       vx_max: 0.5
       vx_min: -0.3
       wz_max: 1.5
@@ -26,7 +26,7 @@ controller_server:
       iteration_count: 1
       prune_distance: 1.5
       transform_tolerance: 0.25
-      temperature: 0.3
+      temperature: 0.55
       gamma: 0.015
       motion_model: "DiffDrive"
       visualize: false
@@ -63,7 +63,9 @@ controller_server:
         consider_footprint: false
         collision_cost: 1000000.0
         near_goal_distance: 0.8
-        trajectory_point_step: 2
+        # Check every 0.1 s step (~3.5 cm at 0.35 m/s) to avoid skipping 2.5 cm costmap cells;
+        # trim batch_size (e.g., 400-450) if RPi 5 CPU approaches the 100 ms tick budget.
+        trajectory_point_step: 1
       PathAlignCritic:
         enabled: true
         cost_power: 1
