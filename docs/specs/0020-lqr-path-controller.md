@@ -1,6 +1,6 @@
-# Spec 0020: Decoupled LQR path controller with Rotation Shim and independent safety filter
+# Spec 0020: Gain-scheduled LQR path controller with built-in alignment and escape-safe collision regulation
 
-**Status**: in progress. Issue: [#244](https://github.com/chimu0510/VehKernel/issues/244); tickets #245 to #250, with the hardware check in #250.
+**Status**: implemented (v3 baseline + P0/P1 dynamic speed regulation). Issue: [#244](https://github.com/chimu0510/VehKernel/issues/244); tickets #245 to #250, with the hardware check in #250.
 
 Until this spec is done, this file and its issue carry the same spec; update both in the same edit.
 
@@ -10,28 +10,24 @@ Vehkernel's navigation stack currently provides two selectable Nav2 path control
 
 - **`RegulatedPurePursuitController` (RPP)** computes a single geometric lookahead curvature (`2 * y_l / L^2`). It has no explicit cross-track error damping or curvature feedforward, tends to lag or cut tight turns, and couples obstacle avoidance directly into binary lookahead collision stops.
 - **`MPPIController`** jointly optimizes path tracking, heading alignment, and polygon collision avoidance over 600 sampled trajectories. While capable in narrow corridors, coupling error feedback with stochastic obstacle scoring makes the closed-loop plant hard to analyze with classical control tools (transfer functions, pole placement, damping ratio, or step-response tuning), adds sampling variance, and uses substantially more CPU on the companion computer.
-- **No deterministic, model-based feedback controller exists in the navigation stack.** Because the MCU already closes wheel speeds and gyroscope yaw rate cleanly (ADR-0013, spec 0009), the vehicle behaves as a well-characterized kinematic plant with bounded actuator lag. Treating path generation, path-tracking feedback, and obstacle stopping as three decoupled layers enables systematic plant identification in SITL, predictable pole/gain tuning, and repeatable A/B comparison against RPP and MPPI.
+- **No deterministic, model-based feedback controller existed in the navigation stack.** Because the MCU already closes wheel speeds and gyroscope yaw rate cleanly (ADR-0013, spec 0009), the vehicle behaves as a well-characterized kinematic plant with bounded actuator lag. Separating global path generation, deterministic Frenet tracking, and directional safety checking enables systematic plant identification in SITL, predictable pole/gain tuning, and repeatable A/B comparison against RPP and MPPI.
 
 ## Solution
 
-Deliver the twentieth milestone: a **deterministic, gain-scheduled discrete-time LQR path controller plugin (`vehkernel_lqr_controller`)** integrated into `vehkernel_bringup` as `controller:=lqr`, strictly decoupled from obstacle avoidance via **`nav2_rotation_shim_controller`** (handling $v \to 0$ alignment) and **`nav2_collision_monitor`** (handling real-time sensor-based safety stops):
+Deliver the twentieth milestone: a **deterministic, gain-scheduled discrete-time LQR path controller plugin (`vehkernel_lqr_controller`)** integrated into `vehkernel_bringup` as `controller:=lqr`, with **built-in direction-aware in-place heading alignment** and **directional `local_costmap` rollout + 4-stage escape-safe dynamic speed regulation** (`nav2_collision_monitor` stays disabled, matching `rpp` and `mppi`, so reverse escape motions and `EscapeObstacle` are never locked out at `t = 0`):
 
 ```text
 Global Planner (SmacPlannerHybrid, REEDS_SHEPP, DistanceController 2.0 m)
-  │  oriented, collision-free reference path P = {(x_k, y_k, theta_k)}
-  ▼
-Controller Wrapper (nav2_rotation_shim_controller::RotationShimController)
-  │  in-place heading alignment at v -> 0 (startup / large heading error)
+  │  oriented, collision-free reference path P = {(x_k, y_k, theta_k)} in /plan frame (map)
   ▼
 Primary Controller (vehkernel_lqr_controller::LqrController, 20 Hz)
-  │  pure deterministic Frenet (e_y, e_theta) feedback + curvature feedforward
-  │  Reeds-Shepp forward/reverse cusp segmentation + gain scheduling K(v)
+  ├── PathSegmenter: Reeds-Shepp cusp splitting + micro-reversal absorption (< 0.08 m)
+  ├── Built-in direction-aware in-place alignment (hysteresis enter/exit rad)
+  ├── Pure C++20 Frenet LQR core: kinematic prediction -> DARE K(|v|) -> ff + fb
+  └── Directional local_costmap rollout + 4-stage escape-safe dynamic speed regulation
   ▼
-Velocity Smoother (20 Hz acceleration/deceleration limits)
-  │  /cmd_vel_smoothed
-  ▼
-Independent Safety Filter (nav2_collision_monitor, 20 Hz, raw LiDAR + depth)
-  │  polygon Slowdown / Stop filter; triggers BT progress recovery on block
+Velocity Smoother (20 Hz, single owner of vehicle acc_lim_x / acc_lim_theta)
+  │  /cmd_vel (TwistStamped)
   ▼
 MCU Control Chain (C50C firmware, spec 0009: gyro yaw-rate PI + wheel loops)
 ```
@@ -39,9 +35,9 @@ MCU Control Chain (C50C firmware, spec 0009: gyro yaw-rate PI + wheel loops)
 Afterwards:
 
 - Operators select the LQR stack at launch with `controller:=lqr` (alongside `rpp` and `mppi`) without editing YAML or vehicle profile files.
-- A pure-C++20 core library (`vehkernel_lqr_controller_core`) implements path cusp segmentation, Frenet error projection, curvature estimation, exact 2×2 discrete-time algebraic Riccati equation (DARE) solving, gain-scheduled feedback with reverse sign handling, and decoupled longitudinal speed profiling with zero ROS2 dependencies.
-- `RotationShimController` wraps `LqrController` for startup alignment where $v \to 0$ makes lateral error uncontrollable.
-- `nav2_collision_monitor` runs as an independent safety filter downstream of `velocity_smoother`, using the vehicle profile's exact polygon footprint to slow down or stop before physical contact without polluting the LQR error law.
+- A pure-C++20 core library (`vehkernel_lqr_controller_core`) implements path cusp segmentation, Frenet error projection, curvature estimation, exact 2×2 discrete-time algebraic Riccati equation (DARE) solving, gain-scheduled feedback with reverse sign handling, kinematic pose prediction (`prediction_horizon_s`), braking-envelope curvature preview, and decoupled longitudinal speed profiling with zero ROS2 dependencies.
+- Built-in direction-aware heading alignment handles startup, cusp, and goal-arrival rotation in place without `RotationShimController` (which previously ignored reverse path tangents).
+- The ROS2 adapter performs directional `local_costmap` rollout (`FootprintCollisionChecker`) with 4-stage escape-safe dynamic speed regulation: probing ahead along the nominal arc, computing a braking-envelope speed cap applied inside `core_` before `slew_clamp_linear()`, holding with `w_target = 0.0` for `obstacle_stop_grace_s` (`1.2 s`) on transient blocks before throwing `NoValidControl`, and verifying the final emitted `(v_cmd, w_cmd)` while allowing escape motions when already grazing an obstacle.
 - Diagnostic tracking telemetry (`/vehkernel/lqr_debug`) exposes $e_y$, $e_\theta$, $\kappa_{\text{ref}}$, feedforward vs. feedback $\omega_z$, and active segment state for SITL system identification and field tuning.
 
 ## User Stories
@@ -82,10 +78,8 @@ Afterwards:
   - When `setPlan()` receives a global path from `SmacPlannerHybrid`, `PathSegmenter` splits it into contiguous monotonic segments (each tagged `Forward` or `Reverse`) wherever consecutive pose displacements reverse dot-product sign relative to pose heading.
   - Only the active segment is tracked at a time. As remaining arc length $d_{\text{seg}}$ to a cusp approaches `cusp_tolerance` (default `0.08 m`), the longitudinal profile decelerates cleanly to zero, advances to the next segment, and smoothly ramps into the new direction.
   - Because `SmacPlannerHybrid` already aligns segment headings at cusps, cusp transitions do not invoke an in-place 180° spin.
-- **Startup alignment (`RotationShimController`)**:
-  - Wrap `vehkernel_lqr_controller::LqrController` inside `nav2_rotation_shim_controller::RotationShimController` in `params/controllers/lqr.yaml`:
-    - `angular_dist_threshold`: `0.45 rad` (~26°), `forward_sampling_distance`: `0.40 m`, `rotate_to_heading_angular_vel`: overlaid from `profile.limits.max_vel_theta`, `simulate_ahead_time`: `0.8 s`.
-    - For reverse-first segments, `LqrController` reports the feasible heading or `RotationShimController` aligns to the segment's initial heading before handing off to LQR.
+- **Startup and path heading alignment (built-in)**:
+  - `LqrControllerCore` handles startup, large-error, and cusp alignment directly using direction-aware hysteresis (`heading_align_enter_rad: 0.65`, `heading_align_exit_rad: 0.25`, `min_in_place_angular_vel: 0.25`) without `RotationShimController`, which previously ignored reverse path tangents.
 - **Goal-arrival heading alignment**:
   - Once within `xy_goal_tolerance` (`0.25 m`), `LqrController` holds $v_{\text{cmd}} = 0$ and runs a bounded proportional heading-to-goal loop ($\omega = \mathrm{clamp}(-k_{\text{goal}}\, e_{\theta,\text{goal}}, -\omega_{\max}, \omega_{\max})$) until `SimpleGoalChecker` reports goal reached.
 
@@ -98,14 +92,14 @@ Longitudinal speed $v_{\text{cmd}}$ is computed deterministically from four inde
 3. **Large-error linearization guard**: scale $|v|$ linearly down toward $v_{\min,\text{lqr}}$ when $|e_\theta| > \theta_{\text{slow}}$ (default `0.35 rad`) or $|e_y| > y_{\text{slow}}$ (default `0.20 m`) so the small-angle assumption holds while recovering from a disturbance.
 4. **Slew-rate clamp**: enforce `acc_lim_x`, `decel_lim_x`, and `acc_lim_theta` from the Vehicle Profile.
 
-### 4. Independent safety filter (`nav2_collision_monitor`)
+### 4. Directional `local_costmap` safety & 4-stage dynamic speed regulation
 
-- `LqrController` performs **zero costmap queries** in its control law.
-- When `controller:=lqr` is selected, `vehkernel_bringup` enables `nav2_collision_monitor` between `velocity_smoother` (`/cmd_vel_smoothed`) and the Bridge (`/cmd_vel`):
-  - **`FootprintStop`** (`action_type: "stop"`): exact vehicle polygon expanded by a small configurable safety margin (default `0.02 m`), reading live 2D LiDAR (`scan`) and depth camera points (`points`, when present in the vehicle profile).
-  - **`FootprintSlowdown`** (`action_type: "slowdown"`, `slowdown_ratio: 0.4`): forward-biased safety zone that smoothly reduces speed before entering the stop zone.
-  - Because `collision_monitor` filters `/cmd_vel_smoothed -> /cmd_vel` at `20 Hz`, physical obstacles halt the vehicle immediately; if the obstacle persists beyond `SimpleProgressChecker`'s `movement_time_allowance`, `NavigateRecovery` runs `EscapeObstacle` / `BackUp` and triggers global replanning cleanly.
-- For `controller:=rpp` and `controller:=mppi`, `collision_monitor` remains disabled by default so existing controller behavior is unchanged.
+- `nav2_collision_monitor` remains disabled for `controller:=lqr` (matching `rpp` and `mppi`) so reverse escape segments and `EscapeObstacle` are never locked out at `t = 0`.
+- Instead, the ROS2 adapter (`LqrController`) performs directional `local_costmap` rollout (`FootprintCollisionChecker`) with 4-stage escape-safe dynamic speed regulation:
+  1. **Grazing escape bypass**: When already in contact at `t = 0`, probes along `(v_cmd, w_cmd)` (`kEscapeProbeMinLinearM`, `kEscapeProbeMinAngularRad`) and permits commands that exit collision without re-entering.
+  2. **Forward arc probe (`obstacle_probe_horizon_s: 0.90`)**: Measures distance-to-collision `d_hit` along the nominal trajectory and computes a braking-envelope speed cap using $d_{\text{stop}} = d_{\text{cell}} + |v|\, t_{\text{lag}} + v^2 / (2|a_{x,\min}|)$ (`braking_lag_time_s: 0.50`, `braking_cell_margin_m: 0.025`).
+  3. **Core-level regulation & obstacle hold**: Applies the speed cap inside `core_` before `slew_clamp_linear()`, and when regulated below `min_regulated_linear_vel` (`0.05 m/s`), holds with `v_target = 0.0` and `w_target = 0.0` for up to `obstacle_stop_grace_s` (`1.2 s`) before throwing `nav2_core::NoValidControl` to trigger replanning or `EscapeObstacle`.
+  4. **Post-regulation collision check (`collision_check_horizon_s: 0.50`, `dt: 0.05`)**: Verifies the actual emitted `(v_cmd, w_cmd)` against `local_costmap` to catch rear-overhang swings or sudden pop-in obstacles.
 
 ### 5. Package layout and bringup integration
 

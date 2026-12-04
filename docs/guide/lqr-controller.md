@@ -31,9 +31,9 @@ LqrController (20 Hz, tracks directly in /plan frame)
   ├── Built-in direction-aware in-place alignment (startup, large heading error, goal arrival)
   ├── Pure C++20 Frenet LQR core (vehkernel_lqr_controller_core, zero heap allocs/tick):
   │     kinematic pose prediction -> Frenet (e_y, e_theta) -> 2x2 DARE gain lookup K(|v|)
-  │     -> curvature feedforward + feedback + decoupled speed & yaw-rate lag guard
-  └── Directional local_costmap rollout (FootprintCollisionChecker):
-        blocks trajectories entering lethal obstacles, allows escape motions exiting contact
+  │     -> curvature feedforward + feedback + braking-envelope preview & lag guards
+  └── Directional local_costmap rollout + 4-stage dynamic speed regulation (FootprintCollisionChecker):
+        graduated braking/yield before obstacles, escape-safe exit when grazing, NoValidControl after grace
   ▼
 Nav2 velocity_smoother (20 Hz, single owner of vehicle acc_lim_x / acc_lim_theta)
   │  /cmd_vel (TwistStamped)
@@ -136,8 +136,8 @@ The closed-loop poles depend only on the **ratios** $q_y / r_\omega$ and $q_\the
 
 | Parameter | `lqr.yaml` default | Core default | Units | Dynamic | Physical meaning & tuning effect |
 |---|---|---|---|---|---|
-| `q_lateral` | `10.0` | `15.0` | 1/m² | Yes | Cross-track error weight $q_y$. Raising `q_lateral` pulls the vehicle back onto the centerline faster (increases natural frequency $\omega_n$), but excessive values induce weaving when actuator lag is present. Typical range: `6.0–20.0`. |
-| `q_heading` | `4.0` | `3.0` | 1/rad² | Yes | Heading error weight $q_\theta$. Acts primarily as **damping** ($\zeta$) for the lateral loop because $\dot{e}_y = v\, e_\theta$. Raising `q_heading` relative to `q_lateral` damps oscillations and prevents S-curve overshoot. Typical range: `2.0–8.0`. |
+| `q_lateral` | `14.0` | `15.0` | 1/m² | Yes | Cross-track error weight $q_y$. Raising `q_lateral` pulls the vehicle back onto the centerline faster (increases natural frequency $\omega_n$), but excessive values induce weaving when actuator lag is present. Typical range: `6.0–20.0`. |
+| `q_heading` | `5.0` | `3.0` | 1/rad² | Yes | Heading error weight $q_\theta$. Acts primarily as **damping** ($\zeta$) for the lateral loop because $\dot{e}_y = v\, e_\theta$. Raising `q_heading` relative to `q_lateral` damps oscillations and prevents S-curve overshoot. Typical range: `2.0–8.0`. |
 | `r_angular` | `1.0` | `1.0` | s²/rad² | Yes | Steering effort weight $r_\omega$. Raising `r_angular` softens both $k_y$ and $k_\theta$ simultaneously, increasing phase margin at the cost of slower convergence. Keep at `1.0` and tune `q_lateral` / `q_heading`. |
 | `v_min_lqr` | `0.12` | `0.08` | m/s | Yes | Lower speed bound of the gain-scheduling table and speed floor for error/lag slowdowns. Prevents DARE gains from blowing up as $v \to 0$ and keeps the robot above tire static friction. |
 | `gain_table_bins` | `32` | `32` | count | Yes | Number of uniform speed grid points in $[v_{\min,\text{lqr}}, v_{\max}]$ pre-solved at configure time (`>= 2`). `32` yields negligible interpolation error. |
@@ -149,10 +149,10 @@ These parameters were the primary difference between weaving and crisp 1–6 cm 
 
 | Parameter | `lqr.yaml` default | Core default | Units | Dynamic | Physical meaning & tuning effect |
 |---|---|---|---|---|---|
-| `prediction_horizon_s` | `0.25` | `0.0` | s | Yes | Kinematic look-ahead time used to predict `base_link` pose before computing Frenet errors and curvature. Compensates smoother + transport + MCU velocity-loop delay. Set near **60–80% of total closed-loop angular lag** (`0.20–0.30 s` on C50C). Too high causes corner-cutting; `0.0` causes delayed-feedback weaving. |
+| `prediction_horizon_s` | `0.20` | `0.0` | s | Yes | Kinematic look-ahead time used to predict `base_link` pose before computing Frenet errors and curvature. Compensates smoother + transport + MCU velocity-loop delay. Set near **60–80% of total closed-loop angular lag** (`0.20–0.30 s` on C50C; `0.20 s` keeps `PM >= 55.9°` and `GM >= 15.95 dB` across `0.35–0.50 m/s`). Too high erodes gain margin or causes corner-cutting; `0.0` causes delayed-feedback weaving. |
 | `max_lateral_accel` | `0.30` | `0.60` | m/s² | Yes | Centripetal acceleration cap $v \le \sqrt{a_{y,\max}/|\kappa|}$. Directly shapes cornering speed: at $R = 0.30\text{ m}$ ($\kappa = 3.33\text{ m}^{-1}$), `0.30` caps corner speed to `0.30 m/s` (vs. `0.42 m/s` at `0.60`). Lower values tighten corner tracking on heavy or high-lag chassis. |
 | `curvature_wz_fraction` | `0.65` | `1.0` | ratio (0, 1] | Yes | Fraction of `wz_max` available to curvature feedforward when bounding curve speed. At `0.65` with `wz_max = 1.0`, feedforward is capped at `0.65 rad/s`, reserving **35% (`0.35 rad/s`) of steering headroom** strictly for LQR error correction inside tight turns. |
-| `curvature_preview_dist` | `0.45` | `0.0` | m | Yes | Minimum forward arc length scanned for peak upcoming curvature when regulating speed (effective window is `max(curvature_preview_dist, |v_prev| * 1 s)`). Forces smooth deceleration *before* corner entry rather than braking inside the apex. |
+| `curvature_preview_dist` | `0.45` | `0.0` | m | Yes | Minimum forward arc length scanned for peak upcoming curvature when regulating speed (effective window uses `max(curvature_preview_dist, braking_envelope)` where `braking_envelope` scales with $v^2 / (2|a_{x,\min}|)$ plus actuator lag). Forces smooth deceleration *before* corner entry rather than braking inside the apex. |
 | `enable_angular_slew_limit` | `false` | `true` | bool | Yes | Enables internal angular slew clamping using `az_max`. Keep `false` when Nav2 `velocity_smoother` is active (default in Vehkernel) to avoid double slew-limiting phase lag; set `true` in standalone core tests without a downstream smoother. |
 | `yaw_rate_lag_threshold` | `0.35` | `0.35` | rad/s | Yes | Triggers temporary speed reduction toward `v_min_lqr` whenever $|\omega_{\text{raw}} - \omega_{\text{odom}}|$ exceeds this threshold (full taper over an additional `0.65 rad/s`). Prevents wide lateral drift across S-curve inflections when yaw rate is still reversing sign. Set `0.0` to disable. |
 | `slowdown_heading_error` | `0.55` | `0.35` | rad | Yes | Heading error threshold (~31.5°) above which linear speed linearly tapers toward `v_min_lqr` to protect the small-angle linearization. |
@@ -178,8 +178,14 @@ These parameters were the primary difference between weaving and crisp 1–6 cm 
 | Parameter | `lqr.yaml` default | Adapter default | Units | Dynamic | Physical meaning & tuning effect |
 |---|---|---|---|---|---|
 | `use_collision_detection` | `true` | `true` | bool | Yes | Enables forward-rollout polygon/circle checking against `local_costmap` in the ROS2 adapter. When blocked, resets command state, throttles a warning (500 ms), and throws `nav2_core::NoValidControl` so Nav2 replans or runs recovery cleanly. |
-| `collision_check_horizon_s` | `0.50` | `0.50` | s | Yes | Simulation horizon ahead along `(v_cmd, w_cmd)` when currently collision-free (`0.50 s` ≈ `0.25 m` at `0.50 m/s`). When already grazing a lethal cell, probes at least `0.25 m` linear or `0.35 rad` angular to verify whether the command exits collision. Increase if raising `vx_max` above `0.60 m/s`. |
+| `use_dynamic_speed_regulation` | `true` | `true` | bool | Yes | Enables 4-stage escape-safe dynamic speed regulation: probes clearance along the predicted arc, computes a braking-envelope speed cap applied inside `core_` before `slew_clamp_linear()`, zeroes `w_target` during obstacle hold (`< min_regulated_linear_vel`), and runs a final post-regulation collision check. |
+| `collision_check_horizon_s` | `0.50` | `0.50` | s | Yes | Simulation horizon ahead along `(v_cmd, w_cmd)` for the final collision check when currently collision-free. When already grazing a lethal cell, probes at least `0.25 m` linear or `0.35 rad` angular to verify whether the command exits collision. |
 | `collision_check_dt` | `0.05` | `0.05` | s | Yes | Integration time step for trajectory rollout (`<= 0.05 s` ensures no 5 cm costmap cell is skipped at `0.50 m/s`). |
+| `obstacle_probe_horizon_s` | `0.90` | `0.90` | s | Yes | Forward arc probe horizon (s) used by dynamic speed regulation to measure distance-to-collision `d_hit` along the nominal trajectory. |
+| `braking_lag_time_s` | `0.50` | `0.50` | s | Yes | Total effective linear lag time (s) covering `local_costmap` period (`0.20 s`), transport dead time (`0.04 s`), and MCU velocity pole (`0.26 s`) used in $d_{\text{stop}} = d_{\text{cell}} + |v|\, t_{\text{lag}}$. |
+| `braking_cell_margin_m` | `0.025` | `0.025` | m | Yes | Discrete `local_costmap` cell quantization margin (m) added to the braking stopping distance. |
+| `min_regulated_linear_vel` | `0.05` | `0.05` | m/s | Yes | Speed threshold below which dynamic speed regulation transitions into an in-place obstacle hold (`v_target = 0`, `w_target = 0`). |
+| `obstacle_stop_grace_s` | `1.2` | `1.2` | s | Yes | Grace duration (s) to hold for transient/dynamic obstacles before throwing `nav2_core::NoValidControl` to trigger Nav2 replanning or `EscapeObstacle`. |
 | `transform_tolerance` | `0.25` | `0.25` | s | Yes | TF2 lookup timeout; on `ExtrapolationException`, gracefully falls back to the latest available transform. |
 | `publish_debug` | `true` | `true` | bool | Yes | Publishes a 9-element `std_msgs/Float64MultiArray` on `/vehkernel/lqr_debug`: `[e_y, e_theta, kappa_ref, v_cmd, w_ff, w_fb, w_cmd, segment_index, segment_reverse]`. |
 
@@ -249,7 +255,7 @@ When porting `controller:=lqr` to a different differential-drive or skid-steer c
    - Initialize `prediction_horizon_s` to $0.6\text{–}0.8 \times T_{\text{lag}}$ (typically `0.15–0.30 s`).
    - Keep `enable_angular_slew_limit: false` when Nav2 `velocity_smoother` is enabled.
    - Start conservatively with `curvature_wz_fraction: 0.65`, `max_lateral_accel: 0.30`, and `curvature_preview_dist: 0.45`.
-4. **Tune $Q/R$ live via dynamic parameters**: Keep `r_angular = 1.0`. Start from `(q_lateral = 10.0, q_heading = 4.0)` and monitor `/vehkernel/lqr_debug` (`[e_y, e_theta, kappa_ref, v_cmd, w_ff, w_fb, w_cmd, seg_idx, rev]`):
+4. **Tune $Q/R$ live via dynamic parameters**: Keep `r_angular = 1.0`. Start from `(q_lateral = 14.0, q_heading = 5.0)` and monitor `/vehkernel/lqr_debug` (`[e_y, e_theta, kappa_ref, v_cmd, w_ff, w_fb, w_cmd, seg_idx, rev]`):
    - Increase `q_lateral` only until a 15 cm lateral offset converges briskly without overshoot.
    - Increase `q_heading` if the response oscillates or overshoots the centerline.
 5. **Verify edge cases**: Test (a) an S-curve inflection (`yaw_rate_lag_threshold`), (b) a 180° Reeds-Shepp reverse turnaround (`min_in_place_angular_vel`, `heading_align_enter_rad`), and (c) an obstacle placed ahead on a tight corner (`collision_check_horizon_s`).
