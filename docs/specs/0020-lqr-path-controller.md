@@ -1,6 +1,6 @@
 # Spec 0020: Decoupled LQR path controller with Rotation Shim and independent safety filter
 
-**Status**: draft (not yet published as a GitHub issue; tickets to be created after review).
+**Status**: in progress. Issue: [#244](https://github.com/chimu0510/VehKernel/issues/244); tickets #245 to #250, with the hardware check in #250.
 
 Until this spec is done, this file and its issue carry the same spec; update both in the same edit.
 
