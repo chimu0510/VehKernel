@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Nav2 controller plugin exported by vehkernel_lqr_controller (Spec 0020, ADR-0029). -->
+<class_libraries>
+  <library path="vehkernel_lqr_controller_plugin">
+    <class name="vehkernel_lqr_controller::LqrController"
+           type="vehkernel_lqr_controller::LqrController"
+           base_class_type="nav2_core::Controller">
+      <description>Deterministic gain-scheduled discrete-time LQR path-tracking controller with Reeds-Shepp cusp segmentation and curvature feedforward.</description>
+    </class>
+  </library>
+</class_libraries>
