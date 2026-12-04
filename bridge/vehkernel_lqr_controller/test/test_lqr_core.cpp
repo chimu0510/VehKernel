@@ -1,0 +1,727 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Unit and closed-loop kinematic simulation tests for vehkernel_lqr_controller_core (Spec 0020).
+#include "vehkernel_lqr_controller/lqr_core.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <numbers>
+#include <vector>
+
+namespace vehkernel_lqr_controller {
+namespace {
+
+double compute_riccati_residual(
+    const DareSolution& sol,
+    double speed,
+    double dt,
+    double q_lateral,
+    double q_heading,
+    double r_angular) noexcept
+{
+    const double a = speed * dt;
+    const double b = dt;
+    const double p00 = sol.p00;
+    const double p01 = sol.p01;
+    const double p11 = sol.p11;
+
+    const double s = r_angular + (b * b * p11);
+    const double g0 = b * p01;
+    const double g1 = b * ((a * p01) + p11);
+
+    const double rhs00 = p00 - ((g0 * g0) / s) + q_lateral;
+    const double rhs01 = ((a * p00) + p01) - ((g0 * g1) / s);
+    const double rhs11 = ((a * a * p00) + (2.0 * a * p01) + p11) - ((g1 * g1) / s) + q_heading;
+
+    return std::max({std::abs(rhs00 - p00), std::abs(rhs01 - p01), std::abs(rhs11 - p11)});
+}
+
+double compute_closed_loop_spectral_radius(const LqrGains& gains, double speed, double dt) noexcept
+{
+    // A_cl = A - B * K = [[1, v*dt], [-dt*k_y, 1 - dt*k_theta]]
+    const double m00 = 1.0;
+    const double m01 = speed * dt;
+    const double m10 = -dt * gains.k_y;
+    const double m11 = 1.0 - (dt * gains.k_theta);
+
+    const double trace = m00 + m11;
+    const double det = (m00 * m11) - (m01 * m10);
+    const double disc = (trace * trace) - (4.0 * det);
+
+    if (disc >= 0.0) {
+        const double root = std::sqrt(disc);
+        const double l1 = 0.5 * (trace + root);
+        const double l2 = 0.5 * (trace - root);
+        return std::max(std::abs(l1), std::abs(l2));
+    }
+    // Complex conjugate pair: |lambda| = sqrt(det)
+    return std::sqrt(std::max(0.0, det));
+}
+
+std::vector<Pose2D> make_straight_path(
+    const Pose2D& start,
+    double length,
+    double spacing,
+    bool reverse)
+{
+    const auto steps = std::max<std::size_t>(1, static_cast<std::size_t>(std::round(length / spacing)));
+    const double dir = reverse ? -1.0 : 1.0;
+    std::vector<Pose2D> path;
+    path.reserve(steps + 1);
+    for (std::size_t i = 0; i <= steps; ++i) {
+        const double s = (length * static_cast<double>(i)) / static_cast<double>(steps);
+        path.push_back(Pose2D{
+            .x = start.x + (dir * s * std::cos(start.theta)),
+            .y = start.y + (dir * s * std::sin(start.theta)),
+            .theta = wrap_angle(start.theta),
+        });
+    }
+    return path;
+}
+
+std::vector<Pose2D> make_arc_path(
+    const Pose2D& start,
+    double radius,
+    double sweep_angle,
+    double spacing,
+    bool reverse,
+    bool curve_left)
+{
+    // curve_left refers to kinematic curvature sign kappa_ref > 0 (d(theta)/d(s_signed) > 0).
+    // For forward motion (v > 0), kappa_ref > 0 turns CCW (theta increases).
+    // For reverse motion (v < 0), kappa_ref > 0 turns CW (theta decreases), following the same circle backwards.
+    const double arc_len = std::abs(radius * sweep_angle);
+    const auto steps = std::max<std::size_t>(2, static_cast<std::size_t>(std::round(arc_len / spacing)));
+    const double kappa = curve_left ? (1.0 / radius) : (-1.0 / radius);
+    const double dir = reverse ? -1.0 : 1.0;
+    const double v_unit = dir;
+    const double w_unit = v_unit * kappa;
+    const double ds = arc_len / static_cast<double>(steps);
+
+    std::vector<Pose2D> path;
+    path.reserve(steps + 1);
+    Pose2D pose = start;
+    pose.theta = wrap_angle(pose.theta);
+    path.push_back(pose);
+    for (std::size_t i = 0; i < steps; ++i) {
+        pose = step_unicycle(pose, v_unit, w_unit, ds);
+        path.push_back(pose);
+    }
+    return path;
+}
+
+TEST(DareSolverTest, ResidualAndSpectralRadiusAcrossSpeedTableAndWeights)
+{
+    struct WeightSet {
+        double q_lateral;
+        double q_heading;
+        double r_angular;
+    };
+    const std::array<WeightSet, 4> weight_sets{{
+        {15.0, 3.0, 1.0},
+        {40.0, 2.0, 0.5},
+        {5.0, 10.0, 2.0},
+        {80.0, 8.0, 0.25},
+    }};
+
+    for (const auto& weights : weight_sets) {
+        LqrConfig cfg{};
+        cfg.control_dt = 0.05;
+        cfg.vx_max = 0.80;
+        cfg.vx_min = -0.40;
+        cfg.v_min_lqr = 0.08;
+        cfg.q_lateral = weights.q_lateral;
+        cfg.q_heading = weights.q_heading;
+        cfg.r_angular = weights.r_angular;
+        cfg.gain_table_bins = 32;
+
+        GainTable table;
+        ASSERT_TRUE(table.build(cfg));
+        ASSERT_EQ(table.size(), 32U);
+
+        for (std::size_t i = 0; i < table.size(); ++i) {
+            const double speed = table.speed_at(i);
+            const DareSolution sol =
+                solve_dare_2x2(speed, cfg.control_dt, cfg.q_lateral, cfg.q_heading, cfg.r_angular);
+            ASSERT_TRUE(sol.converged) << "Failed to converge at speed=" << speed;
+
+            const double residual =
+                compute_riccati_residual(sol, speed, cfg.control_dt, cfg.q_lateral, cfg.q_heading, cfg.r_angular);
+            EXPECT_LT(residual, 1e-9);
+            EXPECT_LT(sol.residual, 1e-9);
+
+            // Verify P is symmetric positive definite.
+            EXPECT_GT(sol.p00, 0.0);
+            EXPECT_GT(sol.p11, 0.0);
+            EXPECT_GT((sol.p00 * sol.p11) - (sol.p01 * sol.p01), 0.0);
+
+            // Verify positive gains for positive speed and strict discrete-time stability.
+            EXPECT_GT(sol.gains.k_y, 0.0);
+            EXPECT_GT(sol.gains.k_theta, 0.0);
+            const double rho = compute_closed_loop_spectral_radius(sol.gains, speed, cfg.control_dt);
+            EXPECT_LT(rho, 1.0) << "Unstable closed-loop poles at speed=" << speed;
+        }
+    }
+}
+
+TEST(DareSolverTest, RejectsInvalidInputs)
+{
+    EXPECT_FALSE(solve_dare_2x2(0.0, 0.05, 15.0, 3.0, 1.0).converged);
+    EXPECT_FALSE(solve_dare_2x2(0.5, 0.0, 15.0, 3.0, 1.0).converged);
+    EXPECT_FALSE(solve_dare_2x2(0.5, 0.05, 0.0, 3.0, 1.0).converged);
+    EXPECT_FALSE(solve_dare_2x2(0.5, 0.05, 15.0, -1.0, 1.0).converged);
+    EXPECT_FALSE(solve_dare_2x2(0.5, 0.05, 15.0, 3.0, 0.0).converged);
+}
+
+TEST(GainTableTest, LinearInterpolationAndEndpointClamping)
+{
+    LqrConfig cfg{};
+    cfg.vx_max = 0.60;
+    cfg.vx_min = -0.30;
+    cfg.v_min_lqr = 0.08;
+    cfg.gain_table_bins = 27;
+
+    GainTable table;
+    ASSERT_TRUE(table.build(cfg));
+    EXPECT_DOUBLE_EQ(table.min_speed(), 0.08);
+    EXPECT_DOUBLE_EQ(table.max_speed(), 0.60);
+
+    // Clamping below min_speed and above max_speed.
+    const LqrGains below = table.lookup(0.01);
+    const LqrGains at_min = table.gains_at(0);
+    EXPECT_DOUBLE_EQ(below.k_y, at_min.k_y);
+    EXPECT_DOUBLE_EQ(below.k_theta, at_min.k_theta);
+
+    const LqrGains above = table.lookup(2.50);
+    const LqrGains at_max = table.gains_at(table.size() - 1);
+    EXPECT_DOUBLE_EQ(above.k_y, at_max.k_y);
+    EXPECT_DOUBLE_EQ(above.k_theta, at_max.k_theta);
+
+    // Symmetry with respect to sign of speed argument.
+    const LqrGains neg = table.lookup(-0.35);
+    const LqrGains pos = table.lookup(0.35);
+    EXPECT_DOUBLE_EQ(neg.k_y, pos.k_y);
+    EXPECT_DOUBLE_EQ(neg.k_theta, pos.k_theta);
+
+    // Exact midpoint interpolation between bins 5 and 6.
+    const double v_mid = 0.5 * (table.speed_at(5) + table.speed_at(6));
+    const LqrGains g_mid = table.lookup(v_mid);
+    const LqrGains& g5 = table.gains_at(5);
+    const LqrGains& g6 = table.gains_at(6);
+    EXPECT_NEAR(g_mid.k_y, 0.5 * (g5.k_y + g6.k_y), 1e-12);
+    EXPECT_NEAR(g_mid.k_theta, 0.5 * (g5.k_theta + g6.k_theta), 1e-12);
+
+    // Interpolated gain closely tracks the exact DARE solution at v_mid.
+    const DareSolution exact = solve_dare_2x2(v_mid, cfg.control_dt, cfg.q_lateral, cfg.q_heading, cfg.r_angular);
+    ASSERT_TRUE(exact.converged);
+    EXPECT_NEAR(g_mid.k_y, exact.gains.k_y, 1e-3);
+    EXPECT_NEAR(g_mid.k_theta, exact.gains.k_theta, 1e-3);
+}
+
+TEST(PathSegmenterTest, SplitsMultiCuspPathAtExactIndices)
+{
+    // Segment 0: Forward straight (0..20), length 1.0 m.
+    auto seg0 = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 1.0, 0.05, false);
+    ASSERT_EQ(seg0.size(), 21U);
+
+    // Segment 1: Reverse arc (20..40), starting from seg0.back().
+    auto seg1 = make_arc_path(seg0.back(), 1.5, 0.60, 0.045, true, true);
+    const std::size_t cusp1_idx = seg0.size() - 1;  // 20
+    const std::size_t cusp2_idx = cusp1_idx + (seg1.size() - 1);
+
+    // Segment 2: Forward straight from seg1.back().
+    auto seg2 = make_straight_path(seg1.back(), 0.8, 0.05, false);
+    const std::size_t end_idx = cusp2_idx + (seg2.size() - 1);
+
+    std::vector<Pose2D> combined = seg0;
+    combined.insert(combined.end(), seg1.begin() + 1, seg1.end());
+    combined.insert(combined.end(), seg2.begin() + 1, seg2.end());
+
+    LqrConfig cfg{};
+    const auto segments = PathSegmenter::segment(combined, cfg);
+    ASSERT_EQ(segments.size(), 3U);
+
+    EXPECT_EQ(segments[0].direction, SegmentDirection::Forward);
+    EXPECT_EQ(segments[0].source_start_index, 0U);
+    EXPECT_EQ(segments[0].source_end_index, cusp1_idx);
+    EXPECT_NEAR(segments[0].total_length, 1.0, 1e-6);
+
+    EXPECT_EQ(segments[1].direction, SegmentDirection::Reverse);
+    EXPECT_EQ(segments[1].source_start_index, cusp1_idx);
+    EXPECT_EQ(segments[1].source_end_index, cusp2_idx);
+    EXPECT_GT(segments[1].total_length, 0.8);
+
+    EXPECT_EQ(segments[2].direction, SegmentDirection::Forward);
+    EXPECT_EQ(segments[2].source_start_index, cusp2_idx);
+    EXPECT_EQ(segments[2].source_end_index, end_idx);
+    EXPECT_NEAR(segments[2].total_length, 0.8, 1e-6);
+}
+
+TEST(PathSegmenterTest, MengerCurvatureMatchesCircleWithinTwoPercent)
+{
+    const std::array<double, 3> radii{0.50, 1.00, 2.00};
+
+    for (double radius : radii) {
+        const double expected_abs_kappa = 1.0 / radius;
+
+        for (bool reverse : {false, true}) {
+            for (bool curve_left : {true, false}) {
+                const auto path = make_arc_path(
+                    Pose2D{0.0, 0.0, 0.2}, radius, 1.2, 0.03, reverse, curve_left);
+                LqrConfig cfg{};
+                cfg.min_turning_radius = 0.25;
+                cfg.curvature_window = 3;
+
+                const auto segments = PathSegmenter::segment(path, cfg);
+                ASSERT_EQ(segments.size(), 1U);
+                EXPECT_EQ(segments[0].is_reverse(), reverse);
+
+                const double expected_kappa = curve_left ? expected_abs_kappa : -expected_abs_kappa;
+                for (const auto& pt : segments[0].points) {
+                    const double rel_err = std::abs(pt.curvature - expected_kappa) / expected_abs_kappa;
+                    EXPECT_LT(rel_err, 0.02)
+                        << "radius=" << radius << " reverse=" << reverse << " curve_left=" << curve_left;
+                }
+            }
+        }
+    }
+
+    // Verify curvature clamping when arc radius < min_turning_radius.
+    const auto tight_arc = make_arc_path(Pose2D{0.0, 0.0, 0.0}, 0.20, 1.0, 0.02, false, true);
+    const auto clamped_segs = PathSegmenter::segment(tight_arc, 0.40, 2);
+    ASSERT_EQ(clamped_segs.size(), 1U);
+    for (const auto& pt : clamped_segs[0].points) {
+        EXPECT_NEAR(pt.curvature, 2.5, 1e-9);
+    }
+}
+
+TEST(PathSegmenterTest, HandlesEmptySingleAndDuplicatePoses)
+{
+    LqrConfig cfg{};
+    EXPECT_TRUE(PathSegmenter::segment({}, cfg).empty());
+
+    const std::vector<Pose2D> single{{1.0, 2.0, 0.5}};
+    const auto single_segs = PathSegmenter::segment(single, cfg);
+    ASSERT_EQ(single_segs.size(), 1U);
+    EXPECT_DOUBLE_EQ(single_segs[0].total_length, 0.0);
+    EXPECT_EQ(single_segs[0].points.size(), 1U);
+
+    // Consecutive duplicates inside a straight forward path should not create bogus cusps.
+    const std::vector<Pose2D> with_dups{
+        {0.0, 0.0, 0.0},
+        {0.0, 0.0, 0.0},
+        {0.1, 0.0, 0.0},
+        {0.1, 0.0, 0.0},
+        {0.2, 0.0, 0.0},
+    };
+    const auto dup_segs = PathSegmenter::segment(with_dups, cfg);
+    ASSERT_EQ(dup_segs.size(), 1U);
+    EXPECT_EQ(dup_segs[0].direction, SegmentDirection::Forward);
+    EXPECT_EQ(dup_segs[0].points.size(), 3U);
+    EXPECT_NEAR(dup_segs[0].total_length, 0.2, 1e-9);
+}
+
+TEST(FrenetProjectionTest, SignConventionsAngleWrapAndInterpolation)
+{
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, std::numbers::pi}, 2.0, 0.5, false);
+    const auto segs = PathSegmenter::segment(path, 0.30, 2);
+    ASSERT_EQ(segs.size(), 1U);
+
+    // Path runs in -x with theta = +pi; left normal of theta = pi is (0, -1).
+    // So a point at y = -0.12 lies +0.12 m to the left of the reference tangent.
+    const FrenetProjection left_proj =
+        project_onto_segment(Pose2D{-0.75, -0.12, -std::numbers::pi + 0.05}, segs[0]);
+    ASSERT_TRUE(left_proj.valid);
+    EXPECT_NEAR(left_proj.reference_pose.x, -0.75, 1e-9);
+    EXPECT_NEAR(left_proj.reference_pose.y, 0.0, 1e-9);
+    EXPECT_NEAR(left_proj.e_y, 0.12, 1e-9);
+    EXPECT_NEAR(left_proj.e_theta, 0.05, 1e-9);
+    EXPECT_NEAR(left_proj.arc_length, 0.75, 1e-9);
+    EXPECT_NEAR(left_proj.remaining_arc_length, 1.25, 1e-9);
+    EXPECT_EQ(left_proj.point_index, 1U);
+    EXPECT_NEAR(left_proj.segment_t, 0.5, 1e-9);
+
+    // Point on the opposite side (y = +0.08) has negative e_y.
+    const FrenetProjection right_proj =
+        project_onto_segment(Pose2D{-0.75, 0.08, std::numbers::pi - 0.10}, segs[0]);
+    ASSERT_TRUE(right_proj.valid);
+    EXPECT_NEAR(right_proj.e_y, -0.08, 1e-9);
+    EXPECT_NEAR(right_proj.e_theta, -0.10, 1e-9);
+}
+
+TEST(LongitudinalProfilerTest, EnforcesCurvatureStopErrorGuardAndSlewBounds)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.80;
+    cfg.vx_min = -0.40;
+    cfg.wz_max = 1.00;
+    cfg.ax_max = 10.0;   // Relaxed slew to inspect static bounds first.
+    cfg.ax_min = -10.0;
+    cfg.max_lateral_accel = 0.50;
+    cfg.v_min_lqr = 0.08;
+    cfg.min_approach_linear_velocity = 0.05;
+    cfg.slowdown_heading_error = 0.35;
+    cfg.slowdown_lateral_error = 0.20;
+
+    // 1. Curvature bound: kappa = 2.0 -> sqrt(0.5/2.0) = 0.50, wz_max/2.0 = 0.50.
+    const double v_curv = compute_longitudinal_speed(cfg, false, 2.0, 5.0, 0.0, 0.0, 0.50, false);
+    EXPECT_NEAR(v_curv, 0.50, 1e-3);
+
+    // 2. Stop deceleration ramp: d_rem = 0.005, |a_decel| = 10 -> sqrt(0.1) = 0.3162.
+    cfg.ax_min = -1.0;
+    const double v_ramp = compute_longitudinal_speed(cfg, false, 0.0, 0.08, 0.0, 0.0, 0.40, false);
+    EXPECT_NEAR(v_ramp, std::sqrt(2.0 * 1.0 * 0.08), 1e-3);
+
+    // 3. Large-error linearization guard scales speed linearly down toward v_min_lqr.
+    const double v_clear = compute_longitudinal_speed(cfg, false, 0.0, 5.0, 0.0, 0.0, 0.80, false);
+    const double v_large_err = compute_longitudinal_speed(cfg, false, 0.0, 5.0, 0.45, 0.0, 0.80, false);
+    EXPECT_GT(v_clear, 0.70);
+    EXPECT_LT(v_large_err, v_clear);
+    EXPECT_GE(v_large_err, cfg.v_min_lqr - 1e-6);
+
+    // 4. Slew-rate clamp against ax_max and ax_min.
+    cfg.ax_max = 1.0;
+    cfg.ax_min = -1.0;
+    const double v_accel = compute_longitudinal_speed(cfg, false, 0.0, 5.0, 0.0, 0.0, 0.10, false);
+    EXPECT_NEAR(v_accel, 0.15, 1e-9);
+    const double v_brake = compute_longitudinal_speed(cfg, false, 0.0, 5.0, 0.0, 0.0, 0.40, true);
+    EXPECT_NEAR(v_brake, 0.35, 1e-9);
+    const double v_rev_accel = compute_longitudinal_speed(cfg, true, 0.0, 5.0, 0.0, 0.0, -0.10, false);
+    EXPECT_NEAR(v_rev_accel, -0.15, 1e-9);
+}
+
+TEST(LqrControllerCoreTest, ClosedLoopStraightLineLateralStepConvergesMonotonically)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.wz_max = 1.50;
+    cfg.xy_goal_tolerance = 0.10;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 4.5, 0.05, false);
+    ASSERT_TRUE(controller.set_path(path));
+
+    Pose2D pose{0.0, 0.15, 0.0};
+    Velocity2D vel{0.25, 0.0};
+
+    double min_e_y = pose.y;
+    double settled_e_y = pose.y;
+    bool observed_settled = false;
+
+    for (int step = 0; step < 220; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+
+        min_e_y = std::min(min_e_y, res.debug.e_y);
+        if (pose.x >= 2.5 && pose.x <= 4.0) {
+            settled_e_y = res.debug.e_y;
+            observed_settled = true;
+        }
+
+        pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+        vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+    }
+
+    ASSERT_TRUE(observed_settled);
+    EXPECT_LT(std::abs(settled_e_y), 0.01);
+    // Bounded overshoot (< 0.02 m opposite sign for a 0.15 m initial step).
+    EXPECT_GT(min_e_y, -0.02);
+    // Reaches final pose cleanly.
+    const double dist_to_goal = std::hypot(pose.x - path.back().x, pose.y - path.back().y);
+    EXPECT_LE(dist_to_goal, cfg.xy_goal_tolerance * 1.25);
+    EXPECT_NEAR(vel.linear_x, 0.0, 1e-6);
+}
+
+TEST(LqrControllerCoreTest, ClosedLoopConstantCurvatureArcNeedsFeedforward)
+{
+    auto run_arc_sim = [](bool enable_ff, double& max_steady_ey, double& mean_abs_wff) {
+        LqrConfig cfg{};
+        cfg.control_dt = 0.05;
+        cfg.vx_max = 0.45;
+        cfg.wz_max = 1.50;
+        cfg.max_lateral_accel = 0.60;
+        cfg.min_turning_radius = 0.30;
+        cfg.xy_goal_tolerance = 0.08;
+        cfg.enable_curvature_feedforward = enable_ff;
+
+        LqrControllerCore controller;
+        ASSERT_TRUE(controller.configure(cfg));
+
+        const double radius = 0.50;
+        const auto path = make_arc_path(
+            Pose2D{0.0, 0.0, 0.0}, radius, 1.5 * std::numbers::pi, 0.02, false, true);
+        ASSERT_TRUE(controller.set_path(path));
+
+        Pose2D pose = path.front();
+        Velocity2D vel{0.40, 0.40 / radius};
+
+        max_steady_ey = 0.0;
+        double sum_abs_wff = 0.0;
+        int steady_samples = 0;
+
+        for (int step = 0; step < 120; ++step) {
+            const LqrStepResult res = controller.compute_command(pose, vel);
+            ASSERT_TRUE(res.valid);
+
+            if (step >= 25 && !res.debug.goal_heading_aligning && res.debug.remaining_segment_length > 0.30) {
+                max_steady_ey = std::max(max_steady_ey, std::abs(res.debug.e_y));
+                sum_abs_wff += std::abs(res.debug.w_ff);
+                ++steady_samples;
+            }
+
+            pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+            vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+        }
+
+        ASSERT_GT(steady_samples, 20);
+        mean_abs_wff = sum_abs_wff / static_cast<double>(steady_samples);
+    };
+
+    double max_ey_with_ff = 0.0;
+    double mean_wff_enabled = 0.0;
+    run_arc_sim(true, max_ey_with_ff, mean_wff_enabled);
+
+    double max_ey_without_ff = 0.0;
+    double mean_wff_disabled = 0.0;
+    run_arc_sim(false, max_ey_without_ff, mean_wff_disabled);
+
+    EXPECT_LT(max_ey_with_ff, 0.01);
+    EXPECT_GT(mean_wff_enabled, 0.50);
+    EXPECT_DOUBLE_EQ(mean_wff_disabled, 0.0);
+    // Without curvature feedforward, lateral feedback alone must carry the full yaw rate, degrading error severely.
+    EXPECT_GT(max_ey_without_ff, 0.05);
+    EXPECT_GT(max_ey_without_ff, 5.0 * max_ey_with_ff);
+}
+
+TEST(LqrControllerCoreTest, ClosedLoopReverseSegmentConvergesStably)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.vx_min = -0.35;
+    cfg.wz_max = 1.50;
+    cfg.xy_goal_tolerance = 0.10;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    // Straight reverse segment from (0, 0) to (-3.5, 0) while robot faces +x (theta = 0).
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 3.5, 0.05, true);
+    ASSERT_TRUE(controller.set_path(path));
+    ASSERT_EQ(controller.segment_count(), 1U);
+    ASSERT_TRUE(controller.segments()[0].is_reverse());
+
+    Pose2D pose{0.0, 0.10, 0.0};
+    Velocity2D vel{-0.20, 0.0};
+
+    double max_abs_ey = 0.0;
+    double settled_ey = 1.0;
+    bool saw_negative_v = false;
+
+    for (int step = 0; step < 260; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+        EXPECT_TRUE(res.debug.segment_reverse);
+
+        if (res.command.linear_x < -0.05) {
+            saw_negative_v = true;
+        }
+        max_abs_ey = std::max(max_abs_ey, std::abs(res.debug.e_y));
+        if (pose.x <= -2.0 && pose.x >= -3.1) {
+            settled_ey = res.debug.e_y;
+        }
+
+        pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+        vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+    }
+
+    EXPECT_TRUE(saw_negative_v);
+    EXPECT_LT(max_abs_ey, 0.15);
+    EXPECT_LT(std::abs(settled_ey), 0.01);
+    const double dist_to_goal = std::hypot(pose.x - path.back().x, pose.y - path.back().y);
+    EXPECT_LE(dist_to_goal, cfg.xy_goal_tolerance * 1.25);
+}
+
+TEST(LqrControllerCoreTest, ClosedLoopReverseArcTracksCurvatureStably)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.50;
+    cfg.vx_min = -0.35;
+    cfg.wz_max = 1.50;
+    cfg.max_lateral_accel = 0.60;
+    cfg.min_turning_radius = 0.30;
+    cfg.xy_goal_tolerance = 0.08;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    const double radius = 0.80;
+    const auto path = make_arc_path(Pose2D{0.0, 0.0, 0.0}, radius, 2.8, 0.03, true, true);
+    ASSERT_TRUE(controller.set_path(path));
+    ASSERT_EQ(controller.segment_count(), 1U);
+    ASSERT_TRUE(controller.segments()[0].is_reverse());
+
+    Pose2D pose = path.front();
+    pose.y += 0.06;  // Small initial cross-track perturbation on a curved reverse arc.
+    Velocity2D vel{-0.30, -0.30 / radius};
+
+    double max_steady_ey = 0.0;
+    int steady_samples = 0;
+
+    for (int step = 0; step < 180; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+        EXPECT_TRUE(res.debug.segment_reverse);
+
+        if (step >= 65 && !res.debug.goal_heading_aligning && res.debug.remaining_segment_length > 0.25) {
+            max_steady_ey = std::max(max_steady_ey, std::abs(res.debug.e_y));
+            // For reverse motion with kappa_ref = +1/R, feedforward w_ff = v_cmd * kappa_ref must be negative.
+            EXPECT_LT(res.debug.w_ff, -0.25);
+            ++steady_samples;
+        }
+
+        pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+        vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+    }
+
+    ASSERT_GT(steady_samples, 20);
+    EXPECT_LT(max_steady_ey, 0.01);
+}
+
+TEST(LqrControllerCoreTest, ClosedLoopForwardToReverseCuspManeuver)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.vx_max = 0.45;
+    cfg.vx_min = -0.35;
+    cfg.wz_max = 1.50;
+    cfg.ax_max = 1.00;
+    cfg.ax_min = -1.00;
+    cfg.az_max = 2.00;
+    cfg.cusp_tolerance = 0.08;
+    cfg.xy_goal_tolerance = 0.08;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    // Segment 0: Forward straight from (0, 0, 0) to cusp at (1.5, 0, 0).
+    const auto fwd = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 1.5, 0.04, false);
+    // Segment 1: Reverse arc from cusp (1.5, 0, 0) curving smoothly to the right rear.
+    const auto rev = make_arc_path(fwd.back(), 1.2, 0.90, 0.04, true, true);
+
+    std::vector<Pose2D> path = fwd;
+    path.insert(path.end(), rev.begin() + 1, rev.end());
+    ASSERT_TRUE(controller.set_path(path));
+    ASSERT_EQ(controller.segment_count(), 2U);
+    EXPECT_FALSE(controller.segments()[0].is_reverse());
+    EXPECT_TRUE(controller.segments()[1].is_reverse());
+
+    Pose2D pose{0.0, 0.05, 0.0};
+    Velocity2D vel{0.0, 0.0};
+
+    bool saw_forward_segment = false;
+    bool saw_cusp_zero_stop = false;
+    bool saw_reverse_segment = false;
+    std::size_t prev_seg = 0;
+
+    for (int step = 0; step < 360; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+
+        // Verify linear slew rate is respected on every tick.
+        const double max_dv = std::max(cfg.ax_max, std::abs(cfg.ax_min)) * cfg.control_dt + 1e-9;
+        EXPECT_LE(std::abs(res.command.linear_x - vel.linear_x), max_dv);
+
+        if (res.debug.segment_index == 0 && res.command.linear_x > 0.10) {
+            saw_forward_segment = true;
+            EXPECT_FALSE(res.debug.segment_reverse);
+        }
+        if (prev_seg == 0 && res.debug.segment_index == 1) {
+            // Segment transition must happen cleanly at zero linear velocity.
+            EXPECT_NEAR(res.command.linear_x, 0.0, 1e-6);
+            saw_cusp_zero_stop = true;
+        }
+        if (res.debug.segment_index == 1 && res.command.linear_x < -0.10) {
+            saw_reverse_segment = true;
+            EXPECT_TRUE(res.debug.segment_reverse);
+        }
+
+        prev_seg = res.debug.segment_index;
+        pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+        vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+    }
+
+    EXPECT_TRUE(saw_forward_segment);
+    EXPECT_TRUE(saw_cusp_zero_stop);
+    EXPECT_TRUE(saw_reverse_segment);
+    EXPECT_EQ(controller.active_segment_index(), 1U);
+
+    const Pose2D& goal = path.back();
+    const double dist_to_goal = std::hypot(pose.x - goal.x, pose.y - goal.y);
+    const double heading_err = std::abs(wrap_angle(pose.theta - goal.theta));
+    EXPECT_LE(dist_to_goal, cfg.xy_goal_tolerance * 1.25);
+    EXPECT_LT(heading_err, 0.05);
+    EXPECT_NEAR(vel.linear_x, 0.0, 1e-6);
+}
+
+TEST(LqrControllerCoreTest, GoalArrivalInPlaceHeadingAlignment)
+{
+    LqrConfig cfg{};
+    cfg.control_dt = 0.05;
+    cfg.wz_max = 1.20;
+    cfg.az_max = 2.00;
+    cfg.goal_heading_kp = 2.0;
+    cfg.xy_goal_tolerance = 0.25;
+
+    LqrControllerCore controller;
+    ASSERT_TRUE(controller.configure(cfg));
+
+    const auto path = make_straight_path(Pose2D{0.0, 0.0, 0.0}, 1.0, 0.1, false);
+    ASSERT_TRUE(controller.set_path(path));
+
+    // Start inside xy_goal_tolerance of (1.0, 0.0, 0.0) with 0.8 rad heading error.
+    Pose2D pose{0.92, 0.04, 0.80};
+    Velocity2D vel{0.0, 0.0};
+
+    for (int step = 0; step < 80; ++step) {
+        const LqrStepResult res = controller.compute_command(pose, vel);
+        ASSERT_TRUE(res.valid);
+        EXPECT_TRUE(res.debug.goal_heading_aligning);
+        EXPECT_DOUBLE_EQ(res.command.linear_x, 0.0);
+        EXPECT_LE(std::abs(res.command.angular_z), cfg.wz_max + 1e-9);
+
+        pose = step_unicycle(pose, res.command.linear_x, res.command.angular_z, cfg.control_dt);
+        vel = Velocity2D{res.command.linear_x, res.command.angular_z};
+    }
+
+    EXPECT_LT(std::abs(wrap_angle(pose.theta - path.back().theta)), 0.01);
+    EXPECT_NEAR(vel.linear_x, 0.0, 1e-9);
+}
+
+TEST(LqrControllerCoreTest, ConfigureValidationPreservesPreviousValidState)
+{
+    LqrControllerCore controller;
+    EXPECT_FALSE(controller.is_configured());
+    EXPECT_FALSE(controller.compute_command(Pose2D{}, Velocity2D{}).valid);
+
+    LqrConfig valid_cfg{};
+    ASSERT_TRUE(controller.configure(valid_cfg));
+    EXPECT_TRUE(controller.is_configured());
+
+    LqrConfig bad_cfg = valid_cfg;
+    bad_cfg.q_lateral = -1.0;
+    EXPECT_FALSE(controller.configure(bad_cfg));
+    EXPECT_TRUE(controller.is_configured());
+    EXPECT_DOUBLE_EQ(controller.config().q_lateral, valid_cfg.q_lateral);
+}
+
+}  // namespace
+}  // namespace vehkernel_lqr_controller
