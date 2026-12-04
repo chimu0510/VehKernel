@@ -40,6 +40,7 @@ struct LoopSettings {
     float p = 0.01F;          // MOT_SPD_P
     float i = 0.05F;          // MOT_SPD_I
     float ff = 0.02F;         // MOT_SPD_FF
+    float deadzone = 0.0F;    // MOT_DEADZONE, stiction feedforward duty; 0 disables it
     float max_speed = 30.0F;  // MOT_MAX_SPD
     float out_max = 0.3F;     // MOT_OUT_MAX
     float slew_rate = 2.0F;   // MOT_SLEWRATE, 1/s; 0 for no limit

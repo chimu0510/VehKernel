@@ -64,7 +64,12 @@ void ActuatorControl::step(float dt_s, std::span<const std::uint16_t> counts, st
             high = std::min(high, std::max(last + step, low));
         }
         float integral = wheel.integral + loop.i * error * dt_s;
-        float duty = loop.ff * target + loop.p * error + integral;
+        constexpr float deadzone_ramp_rad_s = 1.0F;
+        const float deadzone_ff =
+            (loop.deadzone > 0.0F && target != 0.0F)
+                ? loop.deadzone * std::clamp(target / deadzone_ramp_rad_s, -1.0F, 1.0F)
+                : 0.0F;
+        float duty = loop.ff * target + deadzone_ff + loop.p * error + integral;
         // Clamping anti-windup: the integral stops growing towards a clamped side.
         if (duty > high) {
             duty = high;

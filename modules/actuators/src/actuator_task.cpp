@@ -34,8 +34,8 @@ Settings settings_from_parameters()
          .encoder_channel = static_cast<std::uint8_t>(mot.mot4_enc_ch),
          .counts_per_turn = mot.mot4_cpr},
     }};
-    settings.loop = {.p = mot.spd_p, .i = mot.spd_i, .ff = mot.spd_ff, .max_speed = mot.max_spd,
-                     .out_max = mot.out_max, .slew_rate = mot.slewrate};
+    settings.loop = {.p = mot.spd_p, .i = mot.spd_i, .ff = mot.spd_ff, .deadzone = mot.deadzone,
+                     .max_speed = mot.max_spd, .out_max = mot.out_max, .slew_rate = mot.slewrate};
     return settings;
 }
 

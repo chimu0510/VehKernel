@@ -214,4 +214,69 @@ TEST(ActuatorControlBinding, RemapsEncoderChannelAndReprimesWithoutJump)
     EXPECT_FLOAT_EQ(control.output(0).speed, 0.0F);
 }
 
+TEST(ActuatorControlDeadzone, ZeroCommandGivesZeroOutput)
+{
+    ActuatorControl control{1};
+    Settings settings{};
+    settings.loop.deadzone = 0.1F;
+    settings.loop.slew_rate = 0.0F;
+    const std::array<std::uint16_t, 1> counts{0};
+    const std::array<float, 1> zero_target{0.0F};
+    control.step(dt, counts, zero_target, true, settings);
+    EXPECT_FLOAT_EQ(control.output(0).duty, 0.0F);
+}
+
+TEST(ActuatorControlDeadzone, SmoothlyRampsAndIsSymmetric)
+{
+    Settings settings{};
+    settings.loop.p = 0.0F;
+    settings.loop.i = 0.0F;
+    settings.loop.ff = 0.0F;
+    settings.loop.deadzone = 0.1F;
+    settings.loop.slew_rate = 0.0F;
+    const std::array<std::uint16_t, 1> counts{0};
+
+    auto duty_for = [&](float target) {
+        ActuatorControl control{1};
+        const std::array<float, 1> targets{target};
+        control.step(dt, counts, targets, true, settings);
+        return control.output(0).duty;
+    };
+
+    // Inside the 1.0 rad/s ramp band, deadzone feedforward scales linearly and symmetrically.
+    EXPECT_NEAR(duty_for(0.25F), 0.025F, 1e-6F);
+    EXPECT_NEAR(duty_for(-0.25F), -0.025F, 1e-6F);
+    EXPECT_NEAR(duty_for(0.5F), 0.05F, 1e-6F);
+    EXPECT_NEAR(duty_for(-0.5F), -0.05F, 1e-6F);
+    // Above the ramp band, full deadzone feedforward is applied.
+    EXPECT_NEAR(duty_for(2.0F), 0.1F, 1e-6F);
+    EXPECT_NEAR(duty_for(-2.0F), -0.1F, 1e-6F);
+}
+
+TEST(ActuatorControlDeadzone, RespectsOutMaxAndSlewRate)
+{
+    ActuatorControl control{1};
+    Settings settings{};
+    settings.loop.p = 0.0F;
+    settings.loop.i = 0.0F;
+    settings.loop.ff = 0.02F;
+    settings.loop.deadzone = 0.15F;
+    settings.loop.out_max = 0.12F;
+    settings.loop.slew_rate = 2.0F;  // max step = 0.01 per 5 ms cycle
+    const std::array<std::uint16_t, 1> counts{0};
+    const std::array<float, 1> targets{5.0F};
+    std::array<float, 1> previous{0.0F};
+
+    // First step is slew-limited to 0.01.
+    control.step(dt, counts, targets, true, settings, previous);
+    EXPECT_NEAR(control.output(0).duty, 0.01F, 1e-6F);
+
+    // After enough steps without motion, duty clamps at out_max (0.12) rather than 0.25.
+    for (int step_idx = 0; step_idx < 30; ++step_idx) {
+        previous[0] = control.output(0).duty;
+        control.step(dt, counts, targets, true, settings, previous);
+    }
+    EXPECT_FLOAT_EQ(control.output(0).duty, 0.12F);
+}
+
 }  // namespace

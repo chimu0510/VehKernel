@@ -178,6 +178,14 @@ unit = "s/rad"
 description = "Wheel speed loop: feedforward, duty per rad/s of target speed."
 
 [[param]]
+name = "MOT_DEADZONE"
+type = "FLOAT"
+default = 0.0
+min = 0.0
+max = 0.5
+description = "Stiction feedforward duty smoothly added to overcome motor/gearbox deadband when moving; 0 disables it."
+
+[[param]]
 name = "MOT_MAX_SPD"
 type = "FLOAT"
 default = 30.0
