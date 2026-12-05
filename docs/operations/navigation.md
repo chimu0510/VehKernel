@@ -151,11 +151,31 @@ ros2 launch vehkernel_bringup navigation.launch.py \
 
 To override localization parameters, pass `localization_params_file:=<path>` to `navigation.launch.py` (or `params_file:=<path>` to `localization.launch.py`). For multi-floor elevator splitting in `rtabmap`, enable `elevator_monitor:=true` (`elevator_monitor_dry_run:=true` by default; validate thresholds on a recorded bag before setting `elevator_monitor_dry_run:=false`).
 
-In RViz2 (`rviz2 -d bridge/vehkernel_bringup/rviz/navigation.rviz`):
+### 5. Opening RViz2 on the Development Host
 
-1. Set Fixed Frame to `map` and confirm `/<name>/scan` aligns with map walls.
+Ensure the development host has the desktop packages (`tools/setup/vk_setup.py --role desktop`) and that `ROS_DOMAIN_ID` and CycloneDDS match the companion computer ([Companion Networking](companion-networking.md)). From the repository root on the development host:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+# Confirm domain and CycloneDDS match the companion computer
+echo "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0} RMW=${RMW_IMPLEMENTATION:-default} URI=${CYCLONEDDS_URI:-unset}"
+ros2 topic list | grep -E '^/(odom|tf|map|plan|.*scan)$'
+
+# Full navigation view (map, costmaps, planned path, Nav2 panel, 2D Pose Estimate / Nav2 Goal):
+rviz2 -d bridge/vehkernel_bringup/rviz/navigation.rviz
+
+# Lightweight Bridge-only view (TF + /odom + IMU, no Nav2 plugins):
+# rviz2 -d bridge/vehkernel_bridge/rviz/bridge.rviz
+```
+
+Once RViz2 opens:
+
+1. Set **Fixed Frame** to `map` and confirm `/<name>/scan` aligns with map walls.
 2. `amcl` auto-initializes at `(0, 0, 0)`; use **2D Pose Estimate** (`/initialpose`) if the robot starts elsewhere or to seed `slam_toolbox`/`rtabmap`.
 3. Switch to `COMPANION` and arm (`/vehkernel/set_mode` then `/vehkernel/arm`), then send a **Nav2 Goal**. Disarm with `{data: false}` when finished.
+
+> [!TIP]
+> Over Wi-Fi, uncheck heavy costmap or point-cloud displays in RViz2—or launch with `foxglove:=true` (`foxglove_bridge` WebSocket)—to avoid DDS retransmit jitter ([Companion Networking](companion-networking.md#remote-visualization-foxglove-vs-rviz2-over-wi-fi)).
 
 ## Safety and RC Takeover
 
