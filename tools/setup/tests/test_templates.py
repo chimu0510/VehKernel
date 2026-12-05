@@ -109,6 +109,7 @@ def test_systemd_unit_structure_and_exec():
 
     assert parser.get("Service", "Restart") == "on-failure"
     assert parser.get("Service", "RestartSec") == "3"
+    assert parser.get("Service", "TimeoutStopSec") == "5"
     assert parser.get("Install", "WantedBy") == "default.target"
 
 

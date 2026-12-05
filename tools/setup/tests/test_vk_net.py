@@ -322,7 +322,7 @@ def test_use_companion_restart_and_timeout_kill_fallback(tmp_path: Path) -> None
     cmds = [c[0] for c in ops_timeout.calls]
     assert cmds == [
         ["systemctl", "--user", "restart", "vehkernel-bridge.service"],
-        ["systemctl", "--user", "kill", "-s", "KILL", "vehkernel-bridge.service"],
+        ["systemctl", "--user", "kill", "--kill-whom=main", "-s", "KILL", "vehkernel-bridge.service"],
         ["systemctl", "--user", "start", "vehkernel-bridge.service"],
         ["ros2", "daemon", "stop"],
         ["ros2", "daemon", "start"],

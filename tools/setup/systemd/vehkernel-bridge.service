@@ -19,6 +19,7 @@ ExecStartPre=/bin/bash -c 'for _ in $$(seq 1 30); do ip -4 -o addr show scope gl
 ExecStart=/bin/bash -c 'set -e; source /opt/ros/jazzy/setup.bash; source "$${VK_BRIDGE_WORKSPACE}/install/setup.bash"; exec ros2 run vehkernel_bridge bridge --ros-args -p transport:=serial -p serial_device:="$${VK_BRIDGE_DEVICE}" -p serial_baud:="$${VK_BRIDGE_BAUD}"'
 Restart=on-failure
 RestartSec=3
+TimeoutStopSec=5
 
 [Install]
 WantedBy=default.target

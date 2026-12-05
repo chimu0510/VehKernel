@@ -573,7 +573,7 @@ def restart_services(role: str, ops: SystemOps, config_dir: Path, out: TextIO) -
                 file=out,
             )
             kill_res = ops.run_cmd(
-                ["systemctl", "--user", "kill", "-s", "KILL", "vehkernel-bridge.service"],
+                ["systemctl", "--user", "kill", "--kill-whom=main", "-s", "KILL", "vehkernel-bridge.service"],
                 env_overrides=systemd_env,
                 timeout=SYSTEMCTL_RESTART_TIMEOUT_S,
             )
