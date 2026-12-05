@@ -47,6 +47,7 @@ class FakeSystemOps:
         self._bins = set(bins) if bins is not None else {"ip", "systemctl", "ros2", "ssh"}
         self._handlers = dict(handlers) if handlers is not None else {}
         self.calls: list[tuple[list[str], dict[str, str] | None, int | float | None]] = []
+        self.detached: list[bool] = []
 
     @property
     def environ(self) -> dict[str, str]:
@@ -64,8 +65,10 @@ class FakeSystemOps:
         *,
         env_overrides: dict[str, str] | None = None,
         timeout: int | float | None = None,
+        detach_stdio: bool = False,
     ) -> vk_net.CmdResult:
         self.calls.append((list(argv), dict(env_overrides) if env_overrides else None, timeout))
+        self.detached.append(detach_stdio)
         key = tuple(argv)
         if key in self._handlers:
             outcome = self._handlers[key]
@@ -264,7 +267,7 @@ def test_use_no_restart_and_desktop_restart(tmp_path: Path) -> None:
     assert (cfg_dir / "networks" / "lan.xml").is_file()
     assert (cfg_dir / "networks" / "hotspot.xml").is_file()
 
-    # Desktop restart when ros2 is NOT on PATH -> sources /opt/ros/jazzy/setup.bash
+    # Desktop restart when ros2 is NOT on PATH -> sources /opt/ros/jazzy/setup.bash in separate stop/start
     ops_desktop = FakeSystemOps(bins={"ip", "systemctl", "ssh"})
     out2 = io.StringIO()
     rc2 = vk_net.main(
@@ -274,10 +277,13 @@ def test_use_no_restart_and_desktop_restart(tmp_path: Path) -> None:
         err=io.StringIO(),
     )
     assert rc2 == 0
-    assert len(ops_desktop.calls) == 1
-    argv, _, _ = ops_desktop.calls[0]
-    assert argv[:2] == ["bash", "-lc"]
-    assert "source /opt/ros/jazzy/setup.bash && ros2 daemon stop && ros2 daemon start" in argv[2]
+    assert len(ops_desktop.calls) == 2
+    stop_argv, _, _ = ops_desktop.calls[0]
+    start_argv, _, _ = ops_desktop.calls[1]
+    assert stop_argv[:2] == ["bash", "-lc"]
+    assert "source /opt/ros/jazzy/setup.bash && ros2 daemon stop" == stop_argv[2]
+    assert start_argv[:2] == ["bash", "-lc"]
+    assert "source /opt/ros/jazzy/setup.bash && ros2 daemon start </dev/null >/dev/null 2>&1" == start_argv[2]
 
 
 def test_use_companion_restart_and_timeout_kill_fallback(tmp_path: Path) -> None:
@@ -477,4 +483,92 @@ def test_ros2_daemon_uses_bridge_env_and_cyclonedds_defaults(tmp_path: Path) -> 
     )
     assert rc2 == 0
     assert ops_existing.calls[0][1] is None
+
+
+def test_ros2_daemon_stop_timeout_and_nonzero_fallback(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "networks.toml"
+    cfg_file.write_text(SAMPLE_TOML, encoding="utf-8")
+    cfg_dir = tmp_path / "cfg"
+
+    # 1) ros2 on PATH: start detaches stdio; stop TimeoutExpired -> pkill (exit 1 ignored) -> start
+    ops_timeout = FakeSystemOps(
+        handlers={
+            ("ros2", "daemon", "stop"): subprocess.TimeoutExpired(cmd="ros2 daemon stop", timeout=10),
+            ("pkill", "-9", "-f", "_ros2_daemon"): vk_net.CmdResult(returncode=1),
+        }
+    )
+    out1 = io.StringIO()
+    err1 = io.StringIO()
+    rc1 = vk_net.main(
+        ["--config", str(cfg_file), "--config-dir", str(cfg_dir), "use", "hotspot"],
+        ops=ops_timeout,
+        out=out1,
+        err=err1,
+    )
+    assert rc1 == 0, err1.getvalue()
+    assert [c[0] for c in ops_timeout.calls] == [
+        ["ros2", "daemon", "stop"],
+        ["pkill", "-9", "-f", "_ros2_daemon"],
+        ["ros2", "daemon", "start"],
+    ]
+    assert ops_timeout.detached == [False, False, True]
+    assert "ros2 daemon stop timed out; killing wedged daemon" in out1.getvalue()
+    assert "[ok] Restarted ros2 daemon" in out1.getvalue()
+
+    # 2) ros2 NOT on PATH: bash-sourced stop TimeoutExpired -> pkill -> redirected start
+    stop_bash = "source /opt/ros/jazzy/setup.bash && ros2 daemon stop"
+    start_bash = "source /opt/ros/jazzy/setup.bash && ros2 daemon start </dev/null >/dev/null 2>&1"
+    ops_bash_timeout = FakeSystemOps(
+        bins={"ip", "systemctl", "ssh"},
+        handlers={
+            ("bash", "-lc", stop_bash): subprocess.TimeoutExpired(cmd=stop_bash, timeout=10),
+            ("pkill", "-9", "-f", "_ros2_daemon"): vk_net.CmdResult(returncode=0),
+        },
+    )
+    out2 = io.StringIO()
+    rc2 = vk_net.main(
+        ["--config", str(cfg_file), "--config-dir", str(cfg_dir), "use", "lan"],
+        ops=ops_bash_timeout,
+        out=out2,
+        err=io.StringIO(),
+    )
+    assert rc2 == 0
+    assert [c[0] for c in ops_bash_timeout.calls] == [
+        ["bash", "-lc", stop_bash],
+        ["pkill", "-9", "-f", "_ros2_daemon"],
+        ["bash", "-lc", start_bash],
+    ]
+    assert "ros2 daemon stop timed out; killing wedged daemon" in out2.getvalue()
+
+    # 3) ros2 daemon stop returns non-zero (e.g. wedged XML-RPC) -> pkill -> start
+    ops_nonzero = FakeSystemOps(
+        handlers={
+            ("ros2", "daemon", "stop"): vk_net.CmdResult(returncode=1, stderr="XML-RPC connection failed"),
+        }
+    )
+    out3 = io.StringIO()
+    rc3 = vk_net.main(
+        ["--config", str(cfg_file), "--config-dir", str(cfg_dir), "use", "hotspot"],
+        ops=ops_nonzero,
+        out=out3,
+        err=io.StringIO(),
+    )
+    assert rc3 == 0
+    assert [c[0] for c in ops_nonzero.calls] == [
+        ["ros2", "daemon", "stop"],
+        ["pkill", "-9", "-f", "_ros2_daemon"],
+        ["ros2", "daemon", "start"],
+    ]
+    assert "ros2 daemon stop failed (XML-RPC connection failed); killing wedged daemon" in out3.getvalue()
+
+
+def test_real_system_ops_detach_stdio_does_not_hang_on_background_child() -> None:
+    ops = vk_net.RealSystemOps()
+    res = ops.run_cmd(
+        ["sh", "-c", "sleep 2 &"],
+        timeout=0.5,
+        detach_stdio=True,
+    )
+    assert res.returncode == 0
+
 

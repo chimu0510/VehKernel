@@ -102,7 +102,7 @@ def test_systemd_unit_structure_and_exec():
     exec_start = parser.get("Service", "ExecStart")
     assert "/opt/ros/jazzy/setup.bash" in exec_start
     assert "install/setup.bash" in exec_start
-    assert "exec ros2 run vehkernel_bridge bridge" in exec_start
+    assert 'exec "$${VK_BRIDGE_WORKSPACE}/install/vehkernel_bridge/lib/vehkernel_bridge/bridge"' in exec_start
     assert "transport:=serial" in exec_start
     assert "serial_device:=" in exec_start
     assert "serial_baud:=" in exec_start

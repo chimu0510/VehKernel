@@ -20,6 +20,7 @@ DEFAULT_CONFIG_PATH = Path("~/.config/vehkernel/networks.toml")
 DEFAULT_CONFIG_DIR = Path("~/.config/vehkernel")
 VALID_ROLES = ("desktop", "companion")
 SYSTEMCTL_RESTART_TIMEOUT_S = 10
+ROS_DAEMON_TIMEOUT_S = 10
 SSH_CONNECT_TIMEOUT_S = 5
 ROS_SETUP_BASH = "/opt/ros/jazzy/setup.bash"
 FALLBACK_REMOTE_SCRIPT = "~/vk_ws/src/VehKernel/tools/setup/vk_net.py"
@@ -58,6 +59,7 @@ class SystemOps(Protocol):
         *,
         env_overrides: dict[str, str] | None = None,
         timeout: int | float | None = None,
+        detach_stdio: bool = False,
     ) -> CmdResult: ...
 
 
@@ -80,13 +82,27 @@ class RealSystemOps:
         *,
         env_overrides: dict[str, str] | None = None,
         timeout: int | float | None = None,
+        detach_stdio: bool = False,
     ) -> CmdResult:
         run_env = dict(os.environ)
         if env_overrides:
             run_env.update(env_overrides)
+        if detach_stdio:
+            proc = subprocess.run(
+                argv,
+                env=run_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                timeout=timeout,
+                check=False,
+            )
+            return CmdResult(returncode=proc.returncode)
         proc = subprocess.run(
             argv,
             env=run_env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -533,21 +549,48 @@ def _ros_daemon_env(ops: SystemOps, config_dir: Path) -> dict[str, str]:
     return overrides
 
 
+def _kill_wedged_ros2_daemon(ops: SystemOps) -> None:
+    """Force-kill any wedged _ros2_daemon process, ignoring exit code 1 when absent."""
+    kill_res = ops.run_cmd(["pkill", "-9", "-f", "_ros2_daemon"], timeout=5)
+    if kill_res.returncode not in (0, 1):
+        detail = kill_res.stderr.strip() or kill_res.stdout.strip() or f"exit code {kill_res.returncode}"
+        raise VkNetError(f"pkill _ros2_daemon failed: {detail}")
+
+
 def _restart_ros2_daemon(ops: SystemOps, config_dir: Path, out: TextIO) -> None:
     """Stop and start ros2 daemon, sourcing ROS_SETUP_BASH if ros2 is not on PATH."""
     ros_env = _ros_daemon_env(ops, config_dir) or None
-    if ops.which("ros2") is not None:
-        stop_res = ops.run_cmd(["ros2", "daemon", "stop"], env_overrides=ros_env, timeout=15)
-        if stop_res.returncode != 0:
-            raise VkNetError(f"ros2 daemon stop failed: {stop_res.stderr.strip() or stop_res.stdout.strip()}")
-        start_res = ops.run_cmd(["ros2", "daemon", "start"], env_overrides=ros_env, timeout=15)
-        if start_res.returncode != 0:
-            raise VkNetError(f"ros2 daemon start failed: {start_res.stderr.strip() or start_res.stdout.strip()}")
+    ros_on_path = ops.which("ros2") is not None
+    if ros_on_path:
+        stop_argv = ["ros2", "daemon", "stop"]
+        start_argv = ["ros2", "daemon", "start"]
     else:
-        cmd = f"source {shlex.quote(ROS_SETUP_BASH)} && ros2 daemon stop && ros2 daemon start"
-        res = ops.run_cmd(["bash", "-lc", cmd], env_overrides=ros_env, timeout=20)
-        if res.returncode != 0:
-            raise VkNetError(f"ros2 daemon restart failed: {res.stderr.strip() or res.stdout.strip()}")
+        setup_q = shlex.quote(ROS_SETUP_BASH)
+        stop_argv = ["bash", "-lc", f"source {setup_q} && ros2 daemon stop"]
+        # Redirect stdio on `ros2 daemon start` so the detached _ros2_daemon never
+        # inherits subprocess.run's pipes (or an SSH session's pipes) and blocks EOF.
+        start_argv = ["bash", "-lc", f"source {setup_q} && ros2 daemon start </dev/null >/dev/null 2>&1"]
+
+    try:
+        stop_res = ops.run_cmd(stop_argv, env_overrides=ros_env, timeout=ROS_DAEMON_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        print("[warn] ros2 daemon stop timed out; killing wedged daemon", file=out)
+        _kill_wedged_ros2_daemon(ops)
+    else:
+        if stop_res.returncode != 0:
+            detail = stop_res.stderr.strip() or stop_res.stdout.strip() or f"exit code {stop_res.returncode}"
+            print(f"[warn] ros2 daemon stop failed ({detail}); killing wedged daemon", file=out)
+            _kill_wedged_ros2_daemon(ops)
+
+    start_res = ops.run_cmd(
+        start_argv,
+        env_overrides=ros_env,
+        timeout=ROS_DAEMON_TIMEOUT_S,
+        detach_stdio=ros_on_path,
+    )
+    if start_res.returncode != 0:
+        detail = start_res.stderr.strip() or start_res.stdout.strip() or f"exit code {start_res.returncode}"
+        raise VkNetError(f"ros2 daemon start failed: {detail}")
     print("[ok] Restarted ros2 daemon", file=out)
 
 
@@ -605,8 +648,8 @@ def sync_companion(profile: NetworkProfile, ops: SystemOps, out: TextIO) -> None
     quoted_profile = shlex.quote(profile.name)
     remote_cmd = (
         f"if command -v vk-net >/dev/null 2>&1; then "
-        f"vk-net use {quoted_profile} --role companion; "
-        f"else {FALLBACK_REMOTE_SCRIPT} use {quoted_profile} --role companion; fi"
+        f"vk-net use {quoted_profile} --role companion </dev/null; "
+        f"else {FALLBACK_REMOTE_SCRIPT} use {quoted_profile} --role companion </dev/null; fi"
     )
     res = ops.run_cmd(
         [

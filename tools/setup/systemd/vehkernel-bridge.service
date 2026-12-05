@@ -16,7 +16,7 @@ Environment=VK_BRIDGE_DEVICE=/dev/ttyACM0
 Environment=VK_BRIDGE_BAUD=921600
 EnvironmentFile=-%h/.config/vehkernel/bridge.env
 ExecStartPre=/bin/bash -c 'for _ in $$(seq 1 30); do ip -4 -o addr show scope global 2>/dev/null | grep -q . && exit 0; sleep 0.5; done; exit 0'
-ExecStart=/bin/bash -c 'set -e; source /opt/ros/jazzy/setup.bash; source "$${VK_BRIDGE_WORKSPACE}/install/setup.bash"; exec ros2 run vehkernel_bridge bridge --ros-args -p transport:=serial -p serial_device:="$${VK_BRIDGE_DEVICE}" -p serial_baud:="$${VK_BRIDGE_BAUD}"'
+ExecStart=/bin/bash -c 'set -e; source /opt/ros/jazzy/setup.bash; source "$${VK_BRIDGE_WORKSPACE}/install/setup.bash"; exec "$${VK_BRIDGE_WORKSPACE}/install/vehkernel_bridge/lib/vehkernel_bridge/bridge" --ros-args -p transport:=serial -p serial_device:="$${VK_BRIDGE_DEVICE}" -p serial_baud:="$${VK_BRIDGE_BAUD}"'
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=5
