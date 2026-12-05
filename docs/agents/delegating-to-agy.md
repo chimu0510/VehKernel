@@ -24,9 +24,9 @@ agy's own `--sandbox` option is not a substitute. On this host (agy 1.4.9, Linux
 
 ## Requirements
 
-- A Linux host (`linux/amd64` or `linux/arm64`), as for [building](../guide/building.md#development-environment). Tested on Ubuntu 24.04.
+- A Linux host (`linux/amd64` or `linux/arm64`), as for [building](../dev/building.md#development-environment). Tested on Ubuntu 24.04.
 - The Claude desktop app, or another program allowed to create user namespaces (see [User namespaces on Ubuntu](#user-namespaces-on-ubuntu)).
-- The development container image `ghcr.io/chimu0510/vehkernel-dev:latest` (or a local `vehkernel-dev:latest` build) invoked through the `vk` wrapper, for the checks the delegating agent runs ([Building](../guide/building.md#development-environment)).
+- The development container image `ghcr.io/chimu0510/vehkernel-dev:latest` (or a local `vehkernel-dev:latest` build) invoked through the `vk` wrapper, for the checks the delegating agent runs ([Building](../dev/building.md#development-environment)).
 
 Tested with these versions:
 

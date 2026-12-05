@@ -54,7 +54,7 @@
 
 ### Building for the board
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-10-motor-outputs.apj
@@ -62,7 +62,7 @@ tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples
 
 ### Running in SITL
 
-`10-motor-outputs` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/guide/examples.md#running-in-sitl)).
+`10-motor-outputs` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/getting-started/examples.md#running-in-sitl)).
 
 Run the SITL executable directly, specifying run duration, simulated key presses, and a power cut time:
 
@@ -74,7 +74,7 @@ build/sitl-examples/app/examples/example-10-motor-outputs \
     --power-cut-at 8.3
 ```
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 ## What you see
 
@@ -172,8 +172,8 @@ The complete source code is in `main.cpp`:
 - [Spec 0013: Board examples](../../../docs/specs/0013-board-examples.md)
 - [C50C V1.1 board definition (`board.toml`)](../../../boards/c50c-v1_1/board.toml)
 - [C50C V1.1 board guide](../../../docs/boards/c50c-v1_1.md#actuator-power-sense)
-- [Driving the wheels guide](../../../docs/guide/driving.md)
-- [Examples guide](../../../docs/guide/examples.md)
+- [Driving the wheels guide](../../../docs/operations/driving.md)
+- [Examples guide](../../../docs/getting-started/examples.md)
 - [Contributing guidelines (`CONTRIBUTING.md`)](../../../CONTRIBUTING.md)
 - [Actuator task header (`actuator_task.hpp`)](../../../modules/actuators/include/vk/actuators/actuator_task.hpp)
 - [Actuator control header (`actuator_control.hpp`)](../../../modules/actuators/include/vk/actuators/actuator_control.hpp)

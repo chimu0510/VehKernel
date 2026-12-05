@@ -39,7 +39,7 @@ Deliver the thirteenth milestone: **an `examples/` directory with one small exam
 
 - **What an example is** (decided with the maintainer, recorded in a new ADR-0025): a separate executable built for one board, like the bring-up image and the bootloader (ADR-0017), not a variant of the firmware image and not a mode selected at boot. One example per component, one function per example. ADR-0017's sentence on separate executables is edited to name the examples and to point to ADR-0025.
 - **Layout**:
-  - `examples/README.md`: the index of every board's examples, linked from the README and from a new guide, `docs/guide/examples.md`, which says how to build, flash, run in SITL and go back to the firmware.
+  - `examples/README.md`: the index of every board's examples, linked from the README and from a new guide, `docs/getting-started/examples.md`, which says how to build, flash, run in SITL and go back to the firmware.
   - `examples/c50c-v1_1/examples.toml`: the board's examples in order (below).
   - `examples/c50c-v1_1/examples.config`: the board's debug overlay for the examples (ADR-0017): `CONFIG_EXAMPLES=y` and nothing else, so the examples see the board's Kconfig and the firmware's parameter set.
   - `examples/c50c-v1_1/NN-name/main.cpp` and `README.md`, `NN` from `01`, one directory per example.
@@ -82,7 +82,7 @@ Deliver the thirteenth milestone: **an `examples/` directory with one small exam
 - **The lesson** (decided with the maintainer): each example's `README.md` has these sections, which the L0 check looks for: *What you learn*, *Before this* (the earlier examples it builds on), *Hardware* (what to connect, and the safety precautions where outputs move), *Build and flash*, *What you see*, *The code* (a walk through `main.cpp` in order, naming its lines), *Exercises* (two or three changes to try), and *Read further* (the ADRs, the guides and the modules behind the component). `examples/README.md` lists the examples in order, with their summaries and whether they run in SITL.
 - **The bring-up image** (decided with the maintainer): unchanged. It stays the automated L4 pass or fail check of a new board; the examples are lessons. They share the mechanism, a debug overlay that replaces the firmware entry point, and neither moves.
 - **Only supported components** (decided with the maintainer): this spec adds no driver and no platform support. Where an example needs something the firmware lacks, the example works around it and its lesson says so, as `01-led` does for the PWM, or the component is not covered.
-- **Documentation**: `docs/guide/examples.md`, the examples' index, the lessons, ADR-0025 and the edit to ADR-0017; `GLOSSARY.md` gains **Example** (a separate executable for one board that exercises one component, with its lesson) and **Lesson**; the Building guide lists the two presets; the README links the examples.
+- **Documentation**: `docs/getting-started/examples.md`, the examples' index, the lessons, ADR-0025 and the edit to ADR-0017; `GLOSSARY.md` gains **Example** (a separate executable for one board that exercises one component, with its lesson) and **Lesson**; the Building guide lists the two presets; the README links the examples.
 
 ## Testing Decisions
 

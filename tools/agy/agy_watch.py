@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Shows what an agy conversation is doing, without touching it (docs/guide/delegating-to-agy.md).
+"""Shows what an agy conversation is doing, without touching it (docs/agents/delegating-to-agy.md).
 
 agy keeps each conversation in a SQLite database, `conversations/<id>.db`
 with its `-wal`, under its state directory. Opening that conversation in

@@ -87,7 +87,7 @@ Deliver the eleventh milestone: **logging over a Link to a ULog file on the host
   - the replayed odometry is within the bounds `check_odometry.py` already uses against the ground truth;
   - the log has no dropouts.
 - **A board log in the repository** (decided with the maintainer): one log recorded on the C50C in the hardware check, under 1 MB, kept in `test/replay/data/` and listed in `REUSE.toml`. `replay_board_log` replays it and checks the match within the tolerance measured in the hardware check. When the estimators change on purpose, the reference is re-recorded, or the test is switched to metrics against the previous estimate, and the commit says which.
-- **Documentation**: a Logging guide, `docs/guide/logging.md` (recording, profiles, dropouts, opening a log, replay and comparison). ADR-0019 and ADR-0018 are edited for what is built, and `GLOSSARY.md` gains Replay.
+- **Documentation**: a Logging guide, `docs/operations/logging.md` (recording, profiles, dropouts, opening a log, replay and comparison). ADR-0019 and ADR-0018 are edited for what is built, and `GLOSSARY.md` gains Replay.
 
 ## Testing Decisions
 

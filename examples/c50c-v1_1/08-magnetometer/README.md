@@ -3,7 +3,7 @@
 ## What you learn
 
 - How the internal Asahi Kasei AK09916 3-axis magnetometer inside the ICM20948 (`IMU0`) is read over software I2C on the C50C V1.1 (ADR-0015, [`docs/boards/c50c-v1_1.md`](../../../docs/boards/c50c-v1_1.md#imu)).
-- How the ICM20948 internal I2C master configures and reads the AK09916: checks `WHO_AM_I` (`0x09` at register `0x01`) on slave 4, configures continuous measurement mode 4 at nominal 100 Hz, and reads the 9-byte measurement block (`ST1`, `HXL`, `HXH`, `HYL`, `HYH`, `HZL`, `HZH`, `TMPS`, `ST2`) via slave 0 (`drivers/icm20948/src/icm20948.cpp`, [`docs/specs/0012-ekf-attitude-and-magnetometer.md`](../../../docs/specs/0012-ekf-attitude-and-magnetometer.md#reading-the-magnetometer)).
+- How the ICM20948 internal I2C master configures and reads the AK09916: checks `WHO_AM_I` (`0x09` at register `0x01`) on slave 4, configures continuous measurement mode 4 at nominal 100 Hz, and reads the 9-byte measurement block (`ST1`, `HXL`, `HXH`, `HYL`, `HYH`, `HZL`, `HZH`, `TMPS`, `ST2`) via slave 0 (`drivers/icm20948/src/icm20948.cpp`, [`docs/specs/0012-ekf-attitude-and-magnetometer.md`](../../../docs/specs/0012-ekf-attitude-and-magnetometer.md#implementation-decisions)).
 - Why magnetometer records are read through the ICM20948 FIFO: the master reads `ST1` to `ST2` on every cycle, and reading `ST2` clears data-ready. Reading `EXT_SLV_SENS_DATA_00` directly at 200 Hz would miss about 1 sample in 9. Transferring 9-byte records to the FIFO at 281.25 Hz (`I2C_MST_ODR_CONFIG` 2, `GYRO_SMPLRT_DIV` 3) reads each sample once. On the board the AK09916 still skips a measurement that ends while the master reads `ST1` to `ST2`, about 6 %, so the rate is about 94 Hz rather than the nominal 100 Hz (spec 0012).
 - How the driver converts raw sensor counts to microtesla (µT) using the AK09916 sensitivity of 0.15 µT per LSB, handles AK09916 inverted axes, and maps measurements into the vehicle body frame ($x$ forward, $y$ right, $z$ down) using mounting rotation `YAW_90` and board orientation `SENS_BOARD_ROT` (ADR-0014, [`GLOSSARY.md`](../../../GLOSSARY.md#vehicles-and-hardware)).
 - Deriving the magnetic heading formula for a level board:
@@ -22,9 +22,9 @@
     $$\psi_{\text{deg}} = \operatorname{atan2}(-B_y, B_x) \times \frac{180^\circ}{\pi}$$
   - This formula matches `heading_from_field` in [`test/sitl/check_magnetometer.py`](../../../test/sitl/check_magnetometer.py#L110): `atan2(-levelled[1], levelled[0])`.
 - What this example leaves out and why:
-  - **No tilt compensation**: `atan2(-y, x)` is only valid when the board is level. Tilting the board in roll or pitch projects the vertical magnetic field ($B_z \approx 30\text{ \mu T}$) onto body $x$ and $y$, distorting the computed heading. The firmware's EKF attitude estimator performs 3D attitude levelling using gravity before fusing heading observations (`lib/estimation/models/include/vk/estimation/models/magnetometer_model.hpp`, [`docs/guide/estimation.md`](../../../docs/guide/estimation.md#heading-fusion-and-vehicle-types-ekf_mag_type)).
-  - **No calibration**: Real magnetometers experience hard-iron distortions (constant offsets from onboard magnets and screws) and soft-iron distortions (ellipsoidal deformation from surrounding ferromagnetic material). The firmware applies axis offsets (`CAL_MAG_XOFF`, `CAL_MAG_YOFF`, `CAL_MAG_ZOFF`) and scale factors (`CAL_MAG_XSCALE`, `CAL_MAG_YSCALE`, `CAL_MAG_ZSCALE`). Calibration is fitted on the development host from logs using [`tools/log/mag_cal.py`](../../../tools/log/mag_cal.py) ([`docs/guide/estimation.md`](../../../docs/guide/estimation.md#magnetometer-calibration)).
-  - **No declination**: Magnetic north differs from true geographic north by local magnetic declination (for example, a round made-up declination of $+10.0^\circ$). The MCU does not store global magnetic models; true heading correction is configured via `EKF_MAG_DECL` ([`docs/guide/estimation.md`](../../../docs/guide/estimation.md#declination-ekf_mag_decl)).
+  - **No tilt compensation**: `atan2(-y, x)` is only valid when the board is level. Tilting the board in roll or pitch projects the vertical magnetic field ($B_z \approx 30\text{ \mu T}$) onto body $x$ and $y$, distorting the computed heading. The firmware's EKF attitude estimator performs 3D attitude levelling using gravity before fusing heading observations (`lib/estimation/models/include/vk/estimation/models/magnetometer_model.hpp`, [`docs/reference/estimation.md`](../../../docs/reference/estimation.md#heading-fusion-and-vehicle-types-ekf_mag_type)).
+  - **No calibration**: Real magnetometers experience hard-iron distortions (constant offsets from onboard magnets and screws) and soft-iron distortions (ellipsoidal deformation from surrounding ferromagnetic material). The firmware applies axis offsets (`CAL_MAG_XOFF`, `CAL_MAG_YOFF`, `CAL_MAG_ZOFF`) and scale factors (`CAL_MAG_XSCALE`, `CAL_MAG_YSCALE`, `CAL_MAG_ZSCALE`). Calibration is fitted on the development host from logs using [`tools/log/mag_cal.py`](../../../tools/log/mag_cal.py) ([`docs/reference/estimation.md`](../../../docs/operations/calibration.md#offline-magnetometer-calibration-mag_calpy)).
+  - **No declination**: Magnetic north differs from true geographic north by local magnetic declination (for example, a round made-up declination of $+10.0^\circ$). The MCU does not store global magnetic models; true heading correction is configured via `EKF_MAG_DECL` ([`docs/reference/estimation.md`](../../../docs/reference/estimation.md#declination-ekf_mag_decl)).
 - Subscribing to `magnetometer_sample` on `wq:ctrl` via event-driven `trigger_on()`, draining the queue with `copy()`, and sharing state safely across rate tiers using short critical sections (`vk::core::CriticalSection`, ADR-0008).
 - Rendering live magnetic field components, total magnitude (norm), measured sample rate in Hz, and magnetic heading in degrees on the local SSD1306 OLED display (`DISPLAY0`) at 4 Hz on `wq:slow` (ADR-0022).
 - Reading the field at a chosen heading from the development host with `link_monitor.py mag-read`, which averages `magnetometer_sample` over the Link instead of leaving you to read a display that changes four times a second.
@@ -58,7 +58,7 @@
 
 ### Building for the board
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-08-magnetometer.apj
@@ -66,7 +66,7 @@ tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples
 
 ### Running in SITL
 
-`08-magnetometer` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/guide/examples.md#running-in-sitl)).
+`08-magnetometer` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/getting-started/examples.md#running-in-sitl)).
 
 Run the example executable directly, specifying duration, rotating motion, the Link's UDP address, and capturing the display output:
 
@@ -80,7 +80,7 @@ In a second terminal, read the field over the Link. While SITL rotates, the hori
 tools/link/link_monitor.py --udp 127.0.0.1:15600 --msg-dir build/sitl-examples/generated/schema/python mag-read --duration 5
 ```
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 ## What you see
 
@@ -198,9 +198,9 @@ The complete source code is in `main.cpp`:
 - [ADR-0025: Board examples](../../../docs/adr/0025-board-examples.md)
 - [Spec 0012: The EKF attitude estimator and the magnetometer](../../../docs/specs/0012-ekf-attitude-and-magnetometer.md)
 - [Spec 0013: Board examples](../../../docs/specs/0013-board-examples.md)
-- [Estimation guide (`docs/guide/estimation.md`)](../../../docs/guide/estimation.md)
-- [Building guide (`docs/guide/building.md`)](../../../docs/guide/building.md)
-- [Examples guide (`docs/guide/examples.md`)](../../../docs/guide/examples.md)
+- [Estimation guide (`docs/reference/estimation.md`)](../../../docs/reference/estimation.md)
+- [Building guide (`docs/dev/building.md`)](../../../docs/dev/building.md)
+- [Examples guide (`docs/getting-started/examples.md`)](../../../docs/getting-started/examples.md)
 - [C50C V1.1 board definition (`board.toml`)](../../../boards/c50c-v1_1/board.toml)
 - [C50C V1.1 board guide (`docs/boards/c50c-v1_1.md`)](../../../docs/boards/c50c-v1_1.md#imu)
 - [ICM20948 driver header (`icm20948.hpp`)](../../../drivers/icm20948/include/vk/drivers/icm20948.hpp)

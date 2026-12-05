@@ -4,13 +4,13 @@ Thank you for helping. This page covers how work is proposed, how it is built an
 
 ## Before you start
 
-- **Read the design first.** The [README](README.md) gives the overview, [Architecture](docs/guide/architecture.md) and [Configuration and codegen](docs/guide/configuration-and-codegen.md) explain the software layers, bus, work queues, Kconfig, schemas and generators, the [ADRs](docs/adr/README.md) record why the firmware is built the way it is, and [`GLOSSARY.md`](GLOSSARY.md) defines the vocabulary. The most important boundary is [ADR-0001](docs/adr/0001-mcu-responsibility-boundary.md): the MCU does real-time estimation, low-level control and safety, never global localization or navigation.
+- **Read the design first.** The [README](README.md) gives the overview, [Architecture](docs/reference/architecture.md) and [Configuration and codegen](docs/reference/configuration-and-codegen.md) explain the software layers, bus, work queues, Kconfig, schemas and generators, the [ADRs](docs/adr/README.md) record why the firmware is built the way it is, and [`GLOSSARY.md`](GLOSSARY.md) defines the vocabulary. The most important boundary is [ADR-0001](docs/adr/0001-mcu-responsibility-boundary.md): the MCU does real-time estimation, low-level control and safety, never global localization or navigation.
 - **Open or find an issue before large changes.** A new board, driver, module or Link protocol, or anything that changes an ADR, starts as an issue so the approach can be agreed before code is written. Small fixes and documentation changes can go straight to a pull request.
 - **Write in English** with the glossary's terms, in the style of ArduPilot and PX4 documentation ([ADR-0021](docs/adr/0021-english-project-language.md)).
 
 ## Development environment
 
-Everything that affects build output is pinned in the development container's image (`ghcr.io/chimu0510/vehkernel-dev:latest`, built from `.devcontainer/Dockerfile`), and `cmake` and `ctest` run inside it, never on the host ([ADR-0016](docs/adr/0016-dependency-policy.md)). Clone with submodules, then run `vk_setup.py --role dev` to pull the pre-built image and install the worktree-safe `vk` wrapper (`tools/setup/vk` to `~/.local/bin/vk`), or open the repository in VS Code Dev Containers ([Environment setup](docs/guide/setup.md), [Building](docs/guide/building.md#development-environment)):
+Everything that affects build output is pinned in the development container's image (`ghcr.io/chimu0510/vehkernel-dev:latest`, built from `.devcontainer/Dockerfile`), and `cmake` and `ctest` run inside it, never on the host ([ADR-0016](docs/adr/0016-dependency-policy.md)). Clone with submodules, then run `vk_setup.py --role dev` to pull the pre-built image and install the worktree-safe `vk` wrapper (`tools/setup/vk` to `~/.local/bin/vk`), or open the repository in VS Code Dev Containers ([Environment setup](docs/getting-started/setup.md), [Building](docs/dev/building.md#development-environment)):
 
 ```bash
 git clone --recurse-submodules https://github.com/chimu0510/VehKernel.git
@@ -24,7 +24,7 @@ If `vk_setup.py --role dev` just added your user to the `docker` group, log out 
 tools/setup/vk_setup.py --role dev --check
 ```
 
-Pass `--build-local` if you edited `.devcontainer/Dockerfile` or cannot pull from GHCR, and add `--role flash` on a development host that flashes hardware. [Building](docs/guide/building.md) lists the presets and host tools. You do not need hardware to contribute: SITL runs the complete firmware on the development host ([SITL](docs/guide/sitl.md)).
+Pass `--build-local` if you edited `.devcontainer/Dockerfile` or cannot pull from GHCR, and add `--role flash` on a development host that flashes hardware. [Building](docs/dev/building.md) lists the presets and host tools. You do not need hardware to contribute: SITL runs the complete firmware on the development host ([SITL](docs/dev/sitl.md)).
 
 ## Checking your change
 
@@ -36,7 +36,7 @@ vk cmake --build --preset test
 vk ctest --preset test
 ```
 
-`ctest` includes the license check (`reuse_lint`) and the Python lint (`python_lint`, ruff, [configured](pyproject.toml) for line length 120 and Python 3.10 in the bundled tools under `tools/link/`, `tools/log/`, `tools/flash/`, and `tools/setup/`); `ruff check --fix` repairs most findings. Then build every firmware preset you touched, for example `c50c-v1_1`. A change to the Link's decoders also runs the fuzz targets (`cmake --preset fuzz`, `cmake --build --preset fuzz`, `ctest --preset fuzz`). The `sitl`, `test` and `fuzz` presets run clang-tidy with every warning as an error. [Testing](docs/guide/testing.md) describes the six test layers; add tests at the lowest layer that can catch the bug. Changes that move actuators also need the hardware check described there, done with the wheels off the ground and output power limited.
+`ctest` includes the license check (`reuse_lint`) and the Python lint (`python_lint`, ruff, [configured](pyproject.toml) for line length 120 and Python 3.10 in the bundled tools under `tools/link/`, `tools/log/`, `tools/flash/`, and `tools/setup/`); `ruff check --fix` repairs most findings. Then build every firmware preset you touched, for example `c50c-v1_1`. A change to the Link's decoders also runs the fuzz targets (`cmake --preset fuzz`, `cmake --build --preset fuzz`, `ctest --preset fuzz`). The `sitl`, `test` and `fuzz` presets run clang-tidy with every warning as an error. [Testing](docs/dev/testing.md) describes the six test layers; add tests at the lowest layer that can catch the bug. Changes that move actuators also need the hardware check described there, done with the wheels off the ground and output power limited.
 
 ## Coding rules
 

@@ -20,13 +20,13 @@ None: `01-led` is the first example in the series.
 
 ## Build and flash
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-01-led.apj
 ```
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 ## What you see
 
@@ -57,6 +57,6 @@ The complete source code is in `main.cpp`:
 - [ADR-0009: Layered HAL](../../../docs/adr/0009-layered-hal.md)
 - [ADR-0011: TOML board definitions](../../../docs/adr/0011-toml-board-definition-toolchain.md)
 - [ADR-0025: Board examples](../../../docs/adr/0025-board-examples.md)
-- [Building guide](../../../docs/guide/building.md)
-- [Flashing guide](../../../docs/guide/flashing.md)
+- [Building guide](../../../docs/dev/building.md)
+- [Flashing guide](../../../docs/operations/flashing.md)
 - [C50C V1.1 board page](../../../docs/boards/c50c-v1_1.md)

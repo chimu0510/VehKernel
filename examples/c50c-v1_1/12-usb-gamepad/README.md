@@ -4,7 +4,7 @@
 
 - How the gamepad reaches the bus ([spec 0010](../../../docs/specs/0010-remote-control.md)): TinyUSB runs the STM32's USB OTG FS core as a host in its own FreeRTOS task, an XInput class driver reads the pad's reports, and a work item publishes `manual_control_input`.
 - What the topic promises: 50 times a second while the pad is connected, its latest state repeated, since an XInput pad reports only changes; and once with `connected` false when it goes. So silence means that the remote control is lost.
-- What the topic does not know: it carries sticks, triggers and buttons, and knows nothing of modes. Arming, taking over and driving are the commander's work ([Remote control](../../../docs/guide/driving.md#remote-control)). This example has no commander, so no button here arms or moves anything.
+- What the topic does not know: it carries sticks, triggers and buttons, and knows nothing of modes. Arming, taking over and driving are the commander's work ([Remote control](../../../docs/operations/driving.md#remote-control)). This example has no commander, so no button here arms or moves anything.
 
 ## Before this
 
@@ -20,15 +20,15 @@
 
 ## Build and flash
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-12-usb-gamepad.apj
 ```
 
-It does not run in SITL: its subject is the USB host, which SITL replaces with a simulated gamepad ([SITL](../../../docs/guide/sitl.md)).
+It does not run in SITL: its subject is the USB host, which SITL replaces with a simulated gamepad ([SITL](../../../docs/dev/sitl.md)).
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 ## What you see
 
@@ -69,10 +69,10 @@ Everything is in `main.cpp`:
 ## Read further
 
 - [Spec 0010: remote control](../../../docs/specs/0010-remote-control.md)
-- [Remote control](../../../docs/guide/driving.md#remote-control), how the firmware drives from this topic
+- [Remote control](../../../docs/operations/driving.md#remote-control), how the firmware drives from this topic
 - [C50C V1.1: USB gamepad](../../../docs/boards/c50c-v1_1.md#usb-gamepad)
 - [`manual_control_input.msg`](../../../schema/msg/manual_control_input.msg) and [`gamepad_button.enum`](../../../schema/enum/gamepad_button.enum)
 - [`usb_gamepad.cpp`](../../../platform/stm32f4/src/usb_gamepad.cpp) and [`xinput.hpp`](../../../platform/stm32f4/include/vk/platform/xinput.hpp)
 - [ADR-0008: bus and work queues](../../../docs/adr/0008-bus-and-work-queues.md)
 - [ADR-0025: board examples](../../../docs/adr/0025-board-examples.md)
-- [Examples guide](../../../docs/guide/examples.md)
+- [Examples guide](../../../docs/getting-started/examples.md)

@@ -50,7 +50,7 @@
 
 ### Building for the board
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-11-wheel-encoders.apj
@@ -58,7 +58,7 @@ tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples
 
 ### Running in SITL
 
-`11-wheel-encoders` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/guide/examples.md#running-in-sitl)).
+`11-wheel-encoders` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/getting-started/examples.md#running-in-sitl)).
 
 Run the SITL executable directly, specifying run duration, display capture path, and simulated wheel speeds:
 
@@ -69,7 +69,7 @@ build/sitl-examples/app/examples/example-11-wheel-encoders \
     --wheel-speeds 3,-6,9,-12
 ```
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 ## What you see
 
@@ -170,5 +170,5 @@ The complete source code is in `main.cpp`:
 - [Wheel encoders message definition (`wheel_encoders.msg`)](../../../schema/msg/wheel_encoders.msg)
 - [Actuator task header (`actuator_task.hpp`)](../../../modules/actuators/include/vk/actuators/actuator_task.hpp)
 - [Actuator control implementation (`actuator_control.cpp`)](../../../modules/actuators/src/actuator_control.cpp)
-- [Examples guide](../../../docs/guide/examples.md)
+- [Examples guide](../../../docs/getting-started/examples.md)
 - [Contributing guidelines (`CONTRIBUTING.md`)](../../../CONTRIBUTING.md)

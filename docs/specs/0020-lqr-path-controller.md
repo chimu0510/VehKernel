@@ -1,6 +1,6 @@
 # Spec 0020: Gain-scheduled LQR path controller with built-in alignment and escape-safe collision regulation
 
-**Status**: done. Issue: [#244](https://github.com/chimu0510/VehKernel/issues/244); tickets #245 to #250, with the Seam D hardware benchmark completed in #250 (see [MCU inner-loop tuning](../guide/mcu-inner-loop-tuning.md) and [Nav2 controller comparison](../guide/controller-comparison.md)).
+**Status**: done. Issue: [#244](https://github.com/chimu0510/VehKernel/issues/244); tickets #245 to #250, with the Seam D hardware benchmark completed in #250 (see [MCU inner-loop tuning](../operations/mcu-inner-loop-tuning.md) and [Nav2 controller comparison](../reports/controller-benchmark.md)).
 
 Until this spec is done, this file and its issue carry the same spec; update both in the same edit.
 

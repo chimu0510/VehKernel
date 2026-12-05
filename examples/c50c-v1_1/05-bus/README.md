@@ -30,7 +30,7 @@
 
 ### Building for the board
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-05-bus.apj
@@ -38,7 +38,7 @@ tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples
 
 ### Running in SITL
 
-`05-bus` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/guide/examples.md#running-in-sitl)).
+`05-bus` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/getting-started/examples.md#running-in-sitl)).
 
 Run the example executable directly, specifying duration and capturing the display output:
 
@@ -46,7 +46,7 @@ Run the example executable directly, specifying duration and capturing the displ
 build/sitl-examples/app/examples/example-05-bus --duration 3 --display /tmp/display.pbm
 ```
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 ## What you see
 
@@ -128,6 +128,6 @@ The complete source code is in `main.cpp`:
 - [Bus header (`bus.hpp`)](../../../core/include/vk/core/bus.hpp)
 - [Work queues (`work_queue.hpp`)](../../../core/include/vk/core/work_queue.hpp)
 - [Example counter message (`example_counter.msg`)](../../../schema/msg/example_counter.msg)
-- [Building guide](../../../docs/guide/building.md)
-- [Examples guide](../../../docs/guide/examples.md)
+- [Building guide](../../../docs/dev/building.md)
+- [Examples guide](../../../docs/getting-started/examples.md)
 - [C50C V1.1 board page](../../../docs/boards/c50c-v1_1.md)

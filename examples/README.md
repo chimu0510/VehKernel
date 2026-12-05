@@ -2,7 +2,7 @@
 
 Board examples teach Vehkernel and its target hardware one component at a time ([ADR-0025](../docs/adr/0025-board-examples.md), [spec 0013](../docs/specs/0013-board-examples.md)). Each example is a standalone executable that exercises a single peripheral or subsystem, accompanied by a lesson in its `README.md`.
 
-For building, flashing, SITL simulation and returning to the firmware, see the [Examples guide](../docs/guide/examples.md).
+For building, flashing, SITL simulation and returning to the firmware, see the [Examples guide](../docs/getting-started/examples.md).
 
 ## Boards
 

@@ -487,7 +487,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"tools/link/link_monitor.py {target_flag} param set SENS_BOARD_ROT {best.rotation.name}")
         print("Note: SENS_BOARD_ROT applies only after a reboot.")
-        print("Note: changing SENS_BOARD_ROT requires a new magnetometer calibration (see docs/guide/estimation.md).")
+        print(
+            "Note: changing SENS_BOARD_ROT requires a new magnetometer calibration "
+            "(see docs/operations/calibration.md)."
+        )
 
     print(
         "Note: assumes the first log was level and the second nose down: "

@@ -2,7 +2,11 @@
 
 | Section | Contents |
 |---|---|
-| [`guide/`](guide/) | How to build, flash, run SITL, drive and test, for users and developers |
+| [`getting-started/`](getting-started/) | First-time onboarding checklists, environment setup and board examples |
+| [`operations/`](operations/) | Task-first operator runbooks, calibration, tuning and troubleshooting |
+| [`reference/`](reference/) | System architecture, codegen, estimation, navigation and controller design |
+| [`dev/`](dev/) | Firmware build presets, SITL simulation and L0–L5 testing workflows |
+| [`reports/`](reports/) | Hardware tuning case studies and controller A/B/C benchmarks |
 | [`boards/`](boards/) | One page per supported board: connectors, ports and wiring |
 | [`adr/`](adr/README.md) | Architecture decision records: why the firmware is built the way it is |
 | [`specs/`](specs/README.md) | Milestone specs: what each milestone set out to build |
@@ -15,41 +19,54 @@
 
 | Guide | Contents |
 |---|---|
-| [Environment setup](guide/setup.md) | Role-based host, companion and desktop setup (`vk_setup.py`), `vk` wrapper, udev rules, `vehkernel-bridge.service` |
-| [First deployment](guide/first-deployment.md) | End-to-end walkthrough from a fresh C50C V1.1 and companion computer to ROS2 and a first bench drive |
-| [Building](guide/building.md) | Devcontainer, host tools, presets, Kconfig |
-| [SITL](guide/sitl.md) | Options, report, motion profiles, transports |
-| [Examples](guide/examples.md) | Building, flashing, SITL and lessons for the board examples |
+| [Environment setup](getting-started/setup.md) | Role-based host, companion and desktop setup (`vk_setup.py`), `vk` wrapper, udev rules, `vehkernel-bridge.service` |
+| [First deployment](getting-started/first-deployment.md) | End-to-end walkthrough from a fresh C50C V1.1 and companion computer to ROS2 and a first bench drive |
+| [Board examples](getting-started/examples.md) | Building, flashing, SITL and lessons for the board examples |
 
-### Deployment & Operations
+### Operations
 
 | Guide | Contents |
 |---|---|
-| [Flashing](guide/flashing.md) | SWD, the serial flasher, remote `deploy.py`, rebooting into the bootloader |
-| [Companion computer](guide/companion-computer.md) | Host tools bundle, unpacking, parameters, flashing, clock synchronization, the Bridge |
-| [ROS2 Bridge](guide/ros2-bridge.md) | Installing ROS2 Jazzy, building and running the Bridge, topics, services, parameters, frames, silence |
-| [Vehicle calibration](guide/calibration.md) | Guided L0–L3 calibration (`vk_calibrate`), dependency locking, Floor/Bench motor ID, `COM_ARM_CHECK`, and L3 sensor extrinsics |
-| [Sensor verification](guide/sensor-verification.md) | Live calibration preview (`vk_verify --web`/`--cli`), six-stage extrinsic/odometry verification SOP, pass thresholds, and report export |
-| [Autonomous navigation](guide/navigation.md) | Vehicle profiles, sensor descriptors, `vk_setup.py --with-navigation`, mapping, localization, and Nav2 |
-| [MCU inner-loop tuning](guide/mcu-inner-loop-tuning.md) | C50C V1.1 latency diagnosis, FOPDT plant identification, safe `/bridge` PI/feedforward tuning, and Stage-A results |
-| [Nav2 controller comparison](guide/controller-comparison.md) | Tuning rationale, hardware A/B/C round-trip benchmark (`rpp` vs. `mppi` vs. `lqr`), and controller selection matrix |
-| [LQR path controller](guide/lqr-controller.md) | Control formulation, parameter reference, C50C field-tuning progression (v0–v5), tuning workflow, and optimization roadmap |
-| [Driving the wheels](guide/driving.md) | Safety conditions, arming, motor bring-up, driving, odometry, remote control |
-| [Link monitor](guide/link-monitor.md) | Live view, checks, attitude, parameters, recording a log |
-| [Local display](guide/local-display.md) | Status bar, pages, user key, local menu, display protection |
-| [Estimation](guide/estimation.md) | Attitude estimators, heading fusion, magnetometer calibration, board orientation check |
-| [Logging](guide/logging.md) | Recording, profiles, dropouts, opening logs, replay |
-| [Troubleshooting](guide/troubleshooting.md) | Common failure modes across container builds, serial ports, flashing, ROS2 discovery, estimation and arming |
+| [Flashing](operations/flashing.md) | SWD, the serial flasher, remote `deploy.py`, rebooting into the bootloader |
+| [Companion computer](operations/companion-computer.md) | Host tools bundle, unpacking, parameters, flashing, clock synchronization |
+| [Companion networking](operations/companion-networking.md) | Wi-Fi power save, sysctl UDP buffers, CycloneDDS unicast XML, `vk_net.py`, Foxglove vs RViz2 |
+| [ROS2 Bridge](operations/ros2-bridge.md) | Installing ROS2 Jazzy, building and running the Bridge, topics, services, parameters, frames |
+| [Vehicle calibration](operations/calibration.md) | Guided L0–L3 calibration (`vk_calibrate`), dependency locking, Floor/Bench motor ID, `mag_cal.py` and `accel_check.py` |
+| [Sensor verification](operations/sensor-verification.md) | Live calibration preview (`vk_verify --web`/`--cli`), six-stage extrinsic/odometry verification SOP, pass thresholds |
+| [Autonomous navigation](operations/navigation.md) | Operator launch runbook for `slam_toolbox`, `rtabmap`, AMCL, SITL, RC takeover, and controller selection |
+| [MCU inner-loop tuning](operations/mcu-inner-loop-tuning.md) | FOPDT plant identification, safe `/bridge` PI/feedforward tuning, and verification checks |
+| [Driving the wheels](operations/driving.md) | Safety conditions, arming, motor bring-up, driving, odometry, remote control |
+| [Link monitor](operations/link-monitor.md) | Live view, checks, attitude, parameters, recording a log |
+| [Local display](operations/local-display.md) | Status bar, pages, user key, local menu, display protection |
+| [Logging](operations/logging.md) | ULog recording, profiles, dropouts, opening logs, replay |
+| [Troubleshooting](operations/troubleshooting.md) | Symptom-indexed quick reference across container builds, serial ports, flashing, ROS2 discovery, estimation and arming |
 
-### Developer & Architecture
+### Reference
 
 | Guide | Contents |
 |---|---|
-| [Architecture](guide/architecture.md) | Software layers, bus backbone, work queues, control chain, Links and safety boundaries |
-| [Configuration and codegen](guide/configuration-and-codegen.md) | Kconfig layers, board definitions, topic schemas, parameter definitions and code generators |
-| [Testing](guide/testing.md) | Test layers, `ctest`, estimator replay, fuzzing, CI jobs, bring-up image, hardware checks |
+| [Architecture](reference/architecture.md) | Software layers, bus backbone, work queues, control chain, Links and safety boundaries |
+| [Configuration and codegen](reference/configuration-and-codegen.md) | Kconfig layers, board definitions, topic schemas, parameter definitions and code generators |
+| [Estimation](reference/estimation.md) | Attitude estimators, heading fusion, magnetic declination, board orientation check |
+| [Navigation architecture](reference/navigation-architecture.md) | Vehicle profile TOML schema, sensor classes, `rtabmap` 3-DoF pipeline, costmaps, `MOT_OUT_MAX` |
+| [LQR path controller](reference/lqr-controller.md) | Control formulation, parameter reference, tuning workflow |
 
-### Board & Design Reference
+### Development
+
+| Guide | Contents |
+|---|---|
+| [Building](dev/building.md) | Devcontainer, host tools, presets, Kconfig |
+| [SITL](dev/sitl.md) | Options, report, motion profiles, transports |
+| [Testing](dev/testing.md) | Test layers (L0–L5), `ctest`, estimator replay, fuzzing, CI jobs, bring-up image, hardware checks |
+
+### Reports
+
+| Report | Contents |
+|---|---|
+| [C50C inner-loop Stage-A](reports/c50c-inner-loop-stage-a.md) | C50C V1.1 root-cause latency investigation and Stage-A inner-loop tuning results |
+| [Controller benchmark](reports/controller-benchmark.md) | LQR field-tuning progression (v0–v5), A/B/C hardware benchmark (`rpp` vs `mppi` vs `lqr`), and optimization roadmap |
+
+### Hardware / Boards & Design Reference
 
 | Document | Contents |
 |---|---|
@@ -92,8 +109,8 @@ Maintainer and AI coding agent workflow documents live under [`agents/`](agents/
 | `schema/` | Topic schemas, enums whose values cross the wire, and log profiles |
 | `sim/` | SITL's simulated devices and the ground vehicle they move |
 | `soc/` | One directory per SoC, grouped by vendor and family |
-| `test/` | Tests, by layer ([Testing](guide/testing.md)) |
-| `tools/` | Host tools, one directory per purpose (`agy/`, `bootloader/`, `bringup/`, `bundle/`, `examples/`, `firmware/`, `flash/`, `generators/`, `kconfig/`, `link/`, `log/`, `setup/`, `socdb/`) |
+| `test/` | Tests, by layer ([Testing](dev/testing.md)) |
+| `tools/` | Host tools, one directory per purpose (`agy/`, `bootloader/`, `bringup/`, `bundle/`, `examples/`, `firmware/`, `flash/`, `generators/`, `kconfig/`, `link/`, `log/`, `nav/`, `setup/`, `socdb/`) |
 | `tools/setup/` | Role-based setup CLI (`vk_setup.py`), worktree-safe `vk` wrapper, `ntp_offset.py`, udev rules, and user `systemd` templates ([ADR-0028](adr/0028-host-environment-setup.md)) |
 | `.devcontainer/` | The pinned development image used locally and by CI |
 | `.github/` | CI workflow, issue forms and the pull request template |

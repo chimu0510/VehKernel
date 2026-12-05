@@ -54,7 +54,7 @@ jobs:
               cmake --build --preset "$preset"
             done
             # A SITL check judges timing, and a stall of the shared runner can fail it, so a
-            # failed test gets a second attempt (docs/guide/testing.md).
+            # failed test gets a second attempt (docs/dev/testing.md).
             ctest --preset test --repeat until-pass:2
             ctest --preset sitl-examples --repeat until-pass:2
           '
@@ -87,7 +87,7 @@ jobs:
           path: build/sitl/generated/schema/python/vkmsg.py
           if-no-files-found: error
 
-      # Each Link fuzz target for 60 s, three at a time (docs/guide/testing.md).
+      # Each Link fuzz target for 60 s, three at a time (docs/dev/testing.md).
       - name: Fuzz the Link decoders
         run: |
           docker run --rm -v "$PWD:/work" -w /work vehkernel-dev:latest ctest --preset fuzz
@@ -129,7 +129,7 @@ jobs:
       # clang-tidy with the repository .clang-tidy, every finding an error (ADR-0018).
       # The L5 tests run SITL, whose executable VK_SITL_EXECUTABLE names, with the same
       # second attempt as the SITL checks of the build job: it judges timing on a shared
-      # runner (docs/guide/testing.md). The artifact does not keep the executable bit.
+      # runner (docs/dev/testing.md). The artifact does not keep the executable bit.
       # The script below is one single-quoted bash argument: no apostrophes in it.
       - name: Build and test Bridge, Bringup, and Calibrate with colcon
         timeout-minutes: 30

@@ -7,7 +7,7 @@
 # Each target runs through ctest for VK_FUZZ_SECONDS, starting from seeds
 # vk_fuzz_seeds writes at build time; any sanitizer report, failed check or
 # input running over 10 s fails the test and leaves the input in
-# artifacts/. Longer runs are started by hand (docs/guide/testing.md).
+# artifacts/. Longer runs are started by hand (docs/dev/testing.md).
 set(VK_FUZZ_SECONDS 60 CACHE STRING "How long ctest runs each fuzz target, in seconds")
 
 set(seed_dir ${CMAKE_CURRENT_BINARY_DIR}/seeds)

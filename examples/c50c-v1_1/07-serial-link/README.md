@@ -10,7 +10,7 @@
 - How Links run as periodic work items on `wq:io` at 200 Hz (`Link::default_interval_us = 5'000`, ADR-0008) without blocking the work queue, dropping frames into `link_status.drops` when the transport buffer is full.
 - How baud rate scaling (`scale_to_baud`, ADR-0002) prevents Link traffic from exceeding port bandwidth: when total stream traffic exceeds 80 % of port capacity (`max_port_load = 0.8F`), streams faster than 1 Hz are scaled down by a common percentage factor (never below 1 Hz). At the default baud rate of 921,600 baud (92,160 bytes/s), 80 % capacity is ~73.7 kB/s, so `imu_sample` (200 Hz, ~10 kB/s) and `link_status` (1 Hz) run unscaled at 100 % rate scale.
 - How DMA UARTs on STM32F407 (`vk::platform::DmaUart`) manage transmit and receive without per-byte CPU interrupts, utilizing 4096-byte circular transmit buffers (`serial_transmit_buffer_size = 4096`).
-- Monitoring live topics, rates, and Link health on the development host using `link_monitor.py` ([`docs/guide/link-monitor.md`](../../../docs/guide/link-monitor.md)).
+- Monitoring live topics, rates, and Link health on the development host using `link_monitor.py` ([`docs/operations/link-monitor.md`](../../../docs/operations/link-monitor.md)).
 - Visualizing Link health (`link_status`) on the local SSD1306 OLED display (`DISPLAY0`) at 4 Hz on `wq:slow` (ADR-0022): connection state (`WAITING`, `CONNECTED`, `SILENT`), frame counters (`TX FRAMES`, `RX FRAMES`), buffer drops, and rate scale.
 - What this example leaves out: parameter access and storage (`ParameterAccess`, introduced in `09-parameters`), vehicle control and commander requests (`ControlAccess`, ADR-0005), attitude estimators, and log recording over Link (spec 0011).
 - Why returning to firmware via `flash_serial.py update` restarts the board through SERIAL2's hardware download circuit: `update` attempts to request a reboot into the bootloader over the Link. The Link passes reboot requests on to the commander as a `vehicle_command`, but only when its `ControlAccess` is enabled; `07-serial-link` leaves it disabled and runs no commander, so the Link ignores the request and `link_monitor.py` gets no reply, and `flash_serial.py` automatically restarts the board through SERIAL2's hardware download circuit (asserting DTR and RTS to pulse NRST with BOOT0 high). On SERIAL1, the user must power-cycle the board when prompted.
@@ -47,7 +47,7 @@
 
 ### Building for the board
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-07-serial-link.apj
@@ -70,7 +70,7 @@ tools/link/link_monitor.py --serial /dev/ttyACM0 --msg-dir build/c50c-v1_1-examp
 
 ### Running in SITL
 
-`07-serial-link` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/guide/examples.md#running-in-sitl)).
+`07-serial-link` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/getting-started/examples.md#running-in-sitl)).
 
 Run the example executable directly in one terminal, specifying duration 0 (runs until interrupted) and listening for UDP connections:
 
@@ -90,7 +90,7 @@ Or run an automated rate verification check over UDP:
 tools/link/link_monitor.py --udp 127.0.0.1:15600 --check --duration 5 --expect-rate imu_sample:0=200
 ```
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 ## What you see
 
@@ -186,10 +186,10 @@ The complete source code is in `main.cpp`:
 - [ADR-0025: Board examples](../../../docs/adr/0025-board-examples.md)
 - [C50C V1.1 board definition (`board.toml`)](../../../boards/c50c-v1_1/board.toml)
 - [C50C V1.1 board guide](../../../docs/boards/c50c-v1_1.md#serial-ports)
-- [Link monitor guide (`link-monitor.md`)](../../../docs/guide/link-monitor.md)
-- [Building guide](../../../docs/guide/building.md)
-- [Flashing guide](../../../docs/guide/flashing.md)
-- [Examples guide](../../../docs/guide/examples.md)
+- [Link monitor guide (`link-monitor.md`)](../../../docs/operations/link-monitor.md)
+- [Building guide](../../../docs/dev/building.md)
+- [Flashing guide](../../../docs/operations/flashing.md)
+- [Examples guide](../../../docs/getting-started/examples.md)
 - [Link header (`link.hpp`)](../../../modules/link/include/vk/link/link.hpp)
 - [Topic map header (`topic_map.hpp`)](../../../modules/link/include/vk/link/topic_map.hpp)
 - [IMU sample message (`imu_sample.msg`)](../../../schema/msg/imu_sample.msg)

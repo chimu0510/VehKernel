@@ -7,7 +7,7 @@
 - How one software I2C read of accelerometer, gyroscope and temperature takes ~0.50 ms of CPU time, achieving the board default rate of 200 Hz (`vk::board::timing::base_rate_hz`) at ~10 % CPU load (ADR-0015).
 - How the driver checks `WHO_AM_I` (`0xEA`), resets the device, configures sample rate and full-scale ranges, and handles bus errors and reprobing (ADR-0009).
 - How the driver converts raw sensor registers into SI units (m/s² and rad/s) and transforms them from the sensor frame ($x$ forward, $y$ left, $z$ up) into the vehicle body frame ($x$ forward, $y$ right, $z$ down) by composing mounting rotation (`YAW_90`) with board orientation (`SENS_BOARD_ROT`) (ADR-0014, [`GLOSSARY.md`](../../../GLOSSARY.md#vehicles-and-hardware)).
-- The sign convention for specific force and identifying which way is down: an accelerometer measures contact force minus gravity ($f = a - g$). In the vehicle body frame ($x$ forward, $y$ right, $z$ down, as defined in [`schema/msg/imu_sample.msg`](../../../schema/msg/imu_sample.msg) and [`docs/guide/link-monitor.md`](../../../docs/guide/link-monitor.md#attitude)), gravity acts in the $+z$ direction (downward). At rest on level ground ($a = 0$), the upward contact reaction force from the ground produces $f_z = -g \approx -9.81\text{ m/s}^2$ along the body $z$-axis (`AZ` reads about -9.81, [`accelerometer_model.hpp`](../../../lib/estimation/models/include/vk/estimation/models/accelerometer_model.hpp)). Because specific force at rest measures the upward reaction, the direction pointing toward the Earth (down) is opposite to the measured specific force vector, so the down axis is $+Z$ (`DOWN: +Z`).
+- The sign convention for specific force and identifying which way is down: an accelerometer measures contact force minus gravity ($f = a - g$). In the vehicle body frame ($x$ forward, $y$ right, $z$ down, as defined in [`schema/msg/imu_sample.msg`](../../../schema/msg/imu_sample.msg) and [`docs/operations/link-monitor.md`](../../../docs/operations/link-monitor.md#attitude-and-magnetometer-telemetry)), gravity acts in the $+z$ direction (downward). At rest on level ground ($a = 0$), the upward contact reaction force from the ground produces $f_z = -g \approx -9.81\text{ m/s}^2$ along the body $z$-axis (`AZ` reads about -9.81, [`accelerometer_model.hpp`](../../../lib/estimation/models/include/vk/estimation/models/accelerometer_model.hpp)). Because specific force at rest measures the upward reaction, the direction pointing toward the Earth (down) is opposite to the measured specific force vector, so the down axis is $+Z$ (`DOWN: +Z`).
 - How `imu_sample` topics are declared with static circular buffers (`@queue 4`, `@instances 2`) to ensure that high-rate samples are not overwritten when consumers are preempted (ADR-0008, ADR-0015, [`schema/msg/imu_sample.msg`](../../../schema/msg/imu_sample.msg)).
 - Subscribing to `imu_sample` on `wq:ctrl` via event-driven `trigger_on()`, draining the queue with `copy()`, and sharing state safely across rate tiers using short critical sections (`vk::core::CriticalSection`, ADR-0008).
 - Rendering live specific force components, measured sample rate in Hz, and the down axis on the local SSD1306 OLED display (`DISPLAY0`) at 4 Hz on `wq:slow` (ADR-0022).
@@ -40,7 +40,7 @@
 
 ### Building for the board
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-06-imu.apj
@@ -48,7 +48,7 @@ tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples
 
 ### Running in SITL
 
-`06-imu` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/guide/examples.md#running-in-sitl)).
+`06-imu` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/getting-started/examples.md#running-in-sitl)).
 
 Run the example executable directly, specifying duration and capturing the display output:
 
@@ -56,7 +56,7 @@ Run the example executable directly, specifying duration and capturing the displ
 build/sitl-examples/app/examples/example-06-imu --duration 3 --display /tmp/display.pbm
 ```
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 ## What you see
 
@@ -162,9 +162,9 @@ The complete source code is in `main.cpp`:
 - [ADR-0025: Board examples](../../../docs/adr/0025-board-examples.md)
 - [C50C V1.1 board definition (`board.toml`)](../../../boards/c50c-v1_1/board.toml)
 - [C50C V1.1 board guide](../../../docs/boards/c50c-v1_1.md)
-- [Link monitor guide (`link-monitor.md`)](../../../docs/guide/link-monitor.md#attitude)
+- [Link monitor guide (`link-monitor.md`)](../../../docs/operations/link-monitor.md#attitude-and-magnetometer-telemetry)
 - [ICM20948 driver header (`icm20948.hpp`)](../../../drivers/icm20948/include/vk/drivers/icm20948.hpp)
 - [IMU sample message (`imu_sample.msg`)](../../../schema/msg/imu_sample.msg)
 - [Accelerometer measurement model (`accelerometer_model.hpp`)](../../../lib/estimation/models/include/vk/estimation/models/accelerometer_model.hpp)
-- [Building guide](../../../docs/guide/building.md)
-- [Examples guide](../../../docs/guide/examples.md)
+- [Building guide](../../../docs/dev/building.md)
+- [Examples guide](../../../docs/getting-started/examples.md)

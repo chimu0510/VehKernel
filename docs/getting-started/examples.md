@@ -40,7 +40,7 @@ Examples are flashed from the **host** over the bootloader using the serial flas
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-01-led.apj
 ```
 
-Global options (`--port`, `--build`) go before the `update` subcommand. Because examples share the board's Flash layout and Kconfig parameters, flashing an example leaves the parameter sectors (`PARAMS`) untouched. See [Flashing](../operations/flashing.md#updating-the-firmware-update) and [C50C V1.1 serial ports](../boards/c50c-v1_1.md#serial-ports) for how `update` resets the board via `SERIAL2` or waits for a power-cycle on `SERIAL1` when no Link reboot handler is running.
+Global options (`--port`, `--build`) go before the `update` subcommand. Because examples share the board's Flash layout and Kconfig parameters, flashing an example leaves the parameter sectors (`PARAMS`) untouched. See [Flashing](../operations/flashing.md#updates-update) and [C50C V1.1 serial ports](../boards/c50c-v1_1.md#serial-ports) for how `update` resets the board via `SERIAL2` or waits for a power-cycle on `SERIAL1` when no Link reboot handler is running.
 
 ## Running in SITL
 

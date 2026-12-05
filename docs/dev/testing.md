@@ -121,7 +121,7 @@ Each milestone ends with a hardware check on the board, recorded on its spec's l
 | Check | Guide |
 |---|---|
 | Serial Link at 200 Hz for a minute | [Link monitor](../operations/link-monitor.md#checks) |
-| Attitude follows the board | [Link monitor](../operations/link-monitor.md#attitude) |
+| Attitude follows the board | [Link monitor](../operations/link-monitor.md#attitude-and-magnetometer-telemetry) |
 | Parameters survive a power cycle | [Link monitor](../operations/link-monitor.md#parameters) |
 | Motor and encoder mapping | [Driving the wheels](../operations/driving.md#motor-bring-up) |
 | Fault stop and hardware watchdog | [Fault stop hardware check](#fault-stop-hardware-check-l4) |

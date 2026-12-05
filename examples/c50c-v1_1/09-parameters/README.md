@@ -52,7 +52,7 @@
 
 ### Building for the board
 
-Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/guide/examples.md#flashing-an-example)):
+Build with the `c50c-v1_1-examples` preset, then flash this example's image ([Board examples](../../../docs/getting-started/examples.md#flashing-an-example)):
 
 ```bash
 tools/flash/flash_serial.py --port /dev/ttyACM0 --build build/c50c-v1_1-examples update --image build/c50c-v1_1-examples/app/examples/example-09-parameters.apj
@@ -86,7 +86,7 @@ tools/link/link_monitor.py --serial /dev/ttyACM0 \
 
 ### Running in SITL
 
-`09-parameters` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/guide/examples.md#running-in-sitl)).
+`09-parameters` also runs on the development host with the `sitl-examples` preset ([Running in SITL](../../../docs/getting-started/examples.md#running-in-sitl)).
 
 Run the example executable directly in one terminal, specifying duration 0 (runs until interrupted), listening for UDP connections, and backing parameter storage with a file:
 
@@ -101,7 +101,7 @@ tools/link/link_monitor.py --udp 127.0.0.1:15600 param get ATT_KP
 tools/link/link_monitor.py --udp 127.0.0.1:15600 param set ATT_KP 2.5
 ```
 
-When finished, [return to the firmware](../../../docs/guide/examples.md#returning-to-the-firmware).
+When finished, [return to the firmware](../../../docs/getting-started/examples.md#returning-to-the-firmware).
 
 > [!IMPORTANT]
 > The modified `ATT_KP` remains stored in Flash and the firmware will use it. Note its value with `param get ATT_KP` before you change it, and set that value back afterwards; `1.0` is only its default, and a calibrated board may hold another:
@@ -217,10 +217,10 @@ The complete source code is in `main.cpp`:
 - [ADR-0025: Board examples](../../../docs/adr/0025-board-examples.md)
 - [C50C V1.1 board definition (`board.toml`)](../../../boards/c50c-v1_1/board.toml)
 - [C50C V1.1 board guide](../../../docs/boards/c50c-v1_1.md#serial-ports)
-- [Link monitor guide (`link-monitor.md`)](../../../docs/guide/link-monitor.md)
-- [Building guide](../../../docs/guide/building.md)
-- [Flashing guide](../../../docs/guide/flashing.md)
-- [Examples guide](../../../docs/guide/examples.md)
+- [Link monitor guide (`link-monitor.md`)](../../../docs/operations/link-monitor.md)
+- [Building guide](../../../docs/dev/building.md)
+- [Flashing guide](../../../docs/operations/flashing.md)
+- [Examples guide](../../../docs/getting-started/examples.md)
 - [Parameters header (`parameters.hpp`)](../../../core/include/vk/core/parameters.hpp)
 - [Parameter storage header (`parameter_storage.hpp`)](../../../core/include/vk/core/parameter_storage.hpp)
 - [Link header (`link.hpp`)](../../../modules/link/include/vk/link/link.hpp)
